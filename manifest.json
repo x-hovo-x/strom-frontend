@@ -1,0 +1,10 @@
+{
+  "name": "Юный Электрик: Мастер Щитка",
+  "short_name": "Юный Электрик",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a"
+}
+

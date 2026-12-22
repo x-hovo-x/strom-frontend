@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {access} from 'node:fs/promises';
 import {componentByType, COMPONENTS, createComponent} from '../src/game/catalog.js';
-import {CHAPTERS, isUnlocked, levelById, LEVELS, scoreLevel, validateLevel} from '../src/game/campaign.js';
+import campaignFixture from '../src/game/campaign.json' with {type: 'json'};
+import {CHAPTERS, isUnlocked, levelById, LEVELS, scoreLevel, setCampaignContent, validateLevel} from '../src/game/campaign.js';
+
+assert.equal(setCampaignContent(campaignFixture), true);
 
 const languages = ['de', 'en', 'ru'];
 const localized = (value) => {

@@ -1,10 +1,18 @@
-import campaign from './campaign.json' with {type: 'json'};
 import {componentByType} from './catalog.js';
 import {assessHomeEfficiency} from './home-model.js';
 
-export const CHAPTERS = campaign.chapters;
-export const LEVELS = campaign.levels;
-export const CURRICULUM_REFERENCES = campaign.curriculumReferences || [];
+export let CHAPTERS = [];
+export let LEVELS = [];
+export let CURRICULUM_REFERENCES = [];
+
+export function setCampaignContent(content) {
+  if (!content || !Array.isArray(content.chapters) || !Array.isArray(content.levels)
+    || !Array.isArray(content.curriculumReferences)) return false;
+  CHAPTERS = content.chapters;
+  LEVELS = content.levels;
+  CURRICULUM_REFERENCES = content.curriculumReferences;
+  return true;
+}
 
 export function levelById(id) {
   return LEVELS.find((level) => level.id === Number(id));

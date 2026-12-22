@@ -31,6 +31,7 @@ function saveSession(authResponse) {
       displayName: authResponse.displayName,
       email: authResponse.email,
       emailVerified: authResponse.emailVerified === true,
+      roles: Array.isArray(authResponse.roles) ? authResponse.roles : ['USER'],
     })
   );
 }

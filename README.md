@@ -31,16 +31,16 @@ Configure MongoDB and JWT as described in the backend README. Email confirmation
 - `src/game/designs.js`: shared save/import validation, explicit circuit/home modes and cloud merging that preserves pending local edits.
 - `src/game/locales.js`: centralized German, English and Russian UI translations, browser-language detection and persisted selection. Language switching preserves the active circuit and history.
 - `src/game/catalog.json`: localized component definitions, including the circuit breaker and configurable DC multimeter.
-- `src/game/campaign.json`: 100 level definitions across the requested ten-chapter sequence, with three-step localized hints, prerequisites, electrical targets, calculations and curriculum metadata.
-- `scripts/learning-hints.mjs` and `src/game/learning-hints.json`: repeatable hint authoring and the exact pre-update hint arrays used to safely update unchanged seeded lessons.
+- `src/game/campaign.json`: editable import/export source for 100 levels across the ten-chapter sequence. Runtime campaign content is loaded from the backend database through `GET /api/game/content`; it is cached locally only after a validated server publication.
+- `scripts/learning-hints.mjs`: repeatable authoring helper for localized progressive hints; published lessons are edited through `/admin`.
 - `src/physics/solver.js`: pure DC solver, reused by the backend for authoritative circuit validation; advanced effects remain isolated in the experiment module described above.
 - `scripts/align-campaign.mjs`: repeatable authoring migration for curriculum labels, references, revised levels 58–90 and component unlocks; it preserves level IDs and the separate smart-home missions 91–100.
-- `scripts/review-campaign.mjs`: repeatable corrections for calculation prompts, property-name leakage and safety/model wording; `src/game/content-review.json` records exact prior lesson documents so the backend updates only lessons unchanged from that snapshot.
+- `scripts/review-campaign.mjs`: repeatable authoring corrections for calculation prompts, property-name leakage and safety/model wording before campaign import.
 - `src/game/home-model.js` (re-exported by `home.js`) and `home-view-v2.js` (re-exported by `home-view.js`): seven-room smart-home construction with installed motion/light/temperature/door/window sensors, controllers, explicit signal links and device-bound automation. Room inputs are independent; doors and windows are separate. Missing paths remain visible and cannot activate devices. Older shared-environment rules are deterministically upgraded in memory when drafts or saves are loaded; stored MongoDB documents are not rewritten.
 
 Levels 1–57 offer two staged conceptual prompts before the original solution-focused hint; all previously revealed hints stay visible and the reveal button locks after the final hint. The first circuit editor session introduces terminal-to-terminal wiring, while the initial ammeter and voltmeter missions show relevant connection guidance and a live reading/status. Guides can be closed or reopened, survive language switching, and do not count as hints or modify a circuit. Home-mission feedback uses the same room-specific scenarios as completion and points out missing devices, disconnected signal paths, incorrect on/off behavior, absent room lights or ineffective energy sources.
 
-Calculation missions display a localized formula and answer unit, and accept either a decimal point or decimal comma without thousands separators. Component-level targets identify the relevant branch, while measurement-placement rules validate dedicated ammeters/voltmeters as well as configurable multimeters. The campaign review script is idempotent and can be run with `npm run review:campaign`; the backend applies its content snapshot only to exact, unchanged prior lesson documents.
+Calculation missions display a localized formula and answer unit, and accept either a decimal point or decimal comma without thousands separators. Component-level targets identify the relevant branch, while measurement-placement rules validate dedicated ammeters/voltmeters as well as configurable multimeters. The campaign review script is idempotent and can be run with `npm run review:campaign`; after review, campaign changes are imported and published through the admin page.
 
 The client evaluates circuits immediately for interactive feedback. Every explicit **Check** records a successful or unsuccessful attempt; simulation starts, language changes and navigation do not count. Authenticated results submit the actual circuit to `/api/game/results`; stars and XP are not submitted as trusted scores. Offline checks queue individually with stable submission IDs for retry-safe synchronization. Guest attempts stay local until sign-in, when progress and queued checks are merged into the account.
 
@@ -52,8 +52,9 @@ Open a named design to update it with **Save changes**, or choose **Save a copy*
 
 | Route | Access | Purpose |
 | --- | --- | --- |
-| `GET /api/game/campaign` | Public | All level definitions |
-| `GET /api/game/campaign/{id}` | Public | One level definition |
+| `GET /api/game/campaign` | Public | Published level definitions; returns `503` until an admin publishes the first campaign |
+| `GET /api/game/campaign/{id}` | Public | One published level definition |
+| `GET /api/game/content` | Public | Published chapters, translations, references and levels with database revision |
 | `GET /api/game/components` | Public | Component catalog |
 | `POST /api/game/validate` | Public | Non-persisting circuit/home validation and server-computed score for guest or account Check actions |
 | `GET`, `PUT /api/game/settings` | Authenticated | Language preference `{language: "de"\|"en"\|"ru"}` |
@@ -66,6 +67,10 @@ Open a named design to update it with **Save changes**, or choose **Save a copy*
 | `POST /api/auth/verification/resend` | Public | Resend to a pending account with username/password; one-minute cooldown |
 | `POST /api/auth/email/attach` | Public | Add an email to an existing unverified account using its username/password |
 | `POST /api/auth/login` | Public | Issue a session only after email verification |
+| `GET /api/admin/campaign` | ADMIN | Read the published campaign and revision, or revision 0 before first publication |
+| `PUT /api/admin/campaign` | ADMIN | Validate and atomically publish campaign content using `{expectedRevision, content}` |
+
+To provision the first administrator, register and verify a normal account, then temporarily set `BOOTSTRAP_ADMIN_EMAIL` on the backend to that verified email and restart it. The startup bootstrap adds `ADMIN` only to that existing verified account; it does not create an account. Remove the environment variable and restart again after promotion. Open `/admin`, sign in, import `src/game/campaign.json`, and publish revision 0. The editor has localized chapter/mission fields and an advanced JSON area for starter circuits and validation rules. No public registration field or API request can grant the admin role.
 
 `POST /api/game/validate` enforces the same guest boundary as the UI: guests may validate only missions 1–5. The backend checks verification status on each JWT-authenticated request, so old sessions from unverified accounts cannot bypass registration.
 
@@ -73,11 +78,11 @@ Circuit saves accept optional `clientId` (1–80 letters, digits, `_` or `-`) an
 
 The Java backend runs typed Java circuit, campaign and smart-home validators; it does not execute JavaScript for validation. The browser keeps the solver for immediate measurements and visualization, while explicit Check actions call `POST /api/game/validate` and use the backend's completion and score response. The combined Docker deployment packages the built frontend as static assets so Spring can serve the UI. Saves are limited to 25 per account, 150 circuit components and 400 wires per design, with payload and structural checks. Unfinished and electrically faulty designs may be saved; saving is not level completion.
 
-New MongoDB collections are `game_levels`, `game_components`, `game_settings`, `game_progress` and `game_circuits`. `game_progress` stores lifetime aggregates, at most 30 recent summaries, and the latest 200 processed submission IDs for retry deduplication (the client's offline queue is capped at 100); recent history does not retain circuits. Missing levels/components are inserted. At startup, bundled hints and campaign review corrections are applied only when the stored lesson matches its exact prior snapshot; customized lesson content is left untouched. Other previously bundled campaign revisions retain their guarded exact-document update. The backend packages `src/game/campaign.v1.json`, `src/game/learning-hints.json` and `src/game/content-review.json` as migration snapshots; progress and saved circuits are never rewritten. This is a guarded, additive content update; no destructive migration is required.
+Campaign publication uses the separate `game_campaign` collection. Existing `game_levels`, `level_progress`, and `sandbox_boards` collections are not deleted or rewritten. Campaign startup seeding and automatic content updates have been removed: an authorized admin explicitly imports/publishes the initial campaign at `/admin`, and later edits use a revision check to prevent overwriting concurrent changes. Progress and saved circuits are unaffected by publication.
 
 ## Local integration verification
 
-Run the backend against a disposable MongoDB database with a temporary Base64 JWT secret and throwaway accounts; never reuse production credentials or data. Local API smoke checks verified public campaign/catalog delivery, authoritative circuit completion and retry deduplication, account-scoped language and saved circuits, cross-account isolation, prerequisite rejection, and unauthenticated `401` responses. Playwright also checked circuit completion, language/state persistence, editing and saving, sensor-controller-actuator construction, and horizontal overflow at 390, 768 and 1440 pixels. These local checks do not verify a real network outage/reconnect cycle, staging, or Render deployment.
+Run the backend against a disposable MongoDB database with a temporary Base64 JWT secret and throwaway accounts; never reuse production credentials or data. Local API smoke checks verified public content/catalog delivery, authoritative circuit completion and retry deduplication, account-scoped language and saved circuits, cross-account isolation, prerequisite rejection, and unauthenticated `401` responses. Playwright also checks circuit completion, language/state persistence, editing and saving, sensor-controller-actuator construction, admin role gating/publication and horizontal overflow at 390, 768 and 1440 pixels. These local checks do not verify a real network outage/reconnect cycle, staging, or Render deployment.
 
 ## Repeatable QA
 
@@ -89,7 +94,7 @@ npm run test:browser
 npm run build
 ```
 
-The frontend tests use Node's built-in test runner. Playwright starts Vite and runs the browser scenarios. Backend tests include the shared GraalJS solver and campaign engine; the Spring context test needs a reachable MongoDB. One disposable local database can be started without mounting the existing persistent compose volume:
+The frontend tests use Node's built-in test runner. Playwright starts Vite and runs the browser scenarios. Backend tests exercise typed Java validation and API behavior; the Spring context test needs a reachable MongoDB. One disposable local database can be started without mounting the existing persistent compose volume:
 
 ```sh
 docker run --detach --rm --name strom-qa-mongo --publish 127.0.0.1:27019:27017 mongo:7
@@ -113,7 +118,6 @@ docker run --detach --rm --name strom-qa-app --network strom-qa --publish 127.0.
   --env JWT_SECRET=MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= electrician-qa
 until curl --fail --silent http://127.0.0.1:8088/api/health; do sleep 2; done
 curl --fail http://127.0.0.1:8088/api/health
-curl --fail http://127.0.0.1:8088/api/game/campaign
 curl --fail http://127.0.0.1:8088/api/game/components
 docker stop strom-qa-app strom-qa-mongo
 docker network rm strom-qa
@@ -128,14 +132,14 @@ npm run build
 npm run preview
 ```
 
-The parent `Dockerfile` supports the combined deployment from the `strom` directory: it embeds the Vite output and checks that the backend's committed engine snapshot matches the frontend sources. For a backend-only deployment (for example, Render with `backend` as its root directory), export the shared validation resources whenever their frontend source changes:
+The parent `Dockerfile` supports the combined deployment from the `strom` directory: it embeds the Vite output and checks that the backend's committed catalog snapshot matches the frontend sources. For a backend-only deployment (for example, Render with `backend` as its root directory), export the catalog whenever its frontend source changes:
 
 ```sh
 npm run sync:backend-engine
 npm run check:backend-engine
 ```
 
-Commit the generated files under `backend/src/main/resources/game-engine` with the matching frontend content changes. Only `campaign.json`, `catalog.json` and the three guarded-update JSON snapshots are exported; no JavaScript is included. The backend Dockerfile builds using only the backend directory as its context. Gradle compares exported JSON with `../frontend/src` when the sibling frontend is available; a standalone backend checkout uses the committed snapshots. See `backend/README.md` for the exact resource inventory and backend-only build details.
+Commit the generated file under `backend/src/main/resources/game-engine` with catalog changes. Only `catalog.json` is exported as a backend runtime resource; no campaign JSON snapshots or JavaScript are included. The backend Dockerfile builds using only the backend directory as its context. Gradle compares the exported catalog with `../frontend/src` when the sibling frontend is available; a standalone backend checkout uses the committed catalog snapshot. See `backend/README.md` for campaign publication and admin bootstrap details.
 
 No production deployment or destructive database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
 

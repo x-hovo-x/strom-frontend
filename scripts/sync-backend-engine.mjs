@@ -5,12 +5,9 @@ import {fileURLToPath} from 'node:url';
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const frontendSource = resolve(frontendRoot, 'src');
 const backendEngine = resolve(frontendRoot, '../backend/src/main/resources/game-engine');
+const backendCampaignFixture = resolve(frontendRoot, '../backend/src/test/resources/fixtures/campaign.json');
 const requiredFiles = [
   'game/catalog.json',
-  'game/campaign.json',
-  'game/campaign.v1.json',
-  'game/learning-hints.json',
-  'game/content-review.json',
 ];
 const retiredFiles = [
   'physics/solver.js',
@@ -20,6 +17,10 @@ const retiredFiles = [
   'game/campaign.js',
   'game/home.js',
   'game/state.js',
+  'game/campaign.json',
+  'game/campaign.v1.json',
+  'game/learning-hints.json',
+  'game/content-review.json',
 ];
 const checkOnly = process.argv.includes('--check');
 
@@ -43,8 +44,10 @@ if (missingFiles.length > 0) {
     return !existsSync(exported) || !readFileSync(source).equals(readFileSync(exported));
   });
   const unexpectedFiles = listFiles(backendEngine).filter(path => !requiredFiles.includes(path));
-  if (staleFiles.length > 0 || unexpectedFiles.length > 0) {
-    console.error(`Backend game engine resources are missing, stale, or unnecessary:\n${[...staleFiles, ...unexpectedFiles].map(path => `  - ${path}`).join('\n')}\nRun: npm run sync:backend-engine`);
+  const staleFixture = !existsSync(backendCampaignFixture)
+    || !readFileSync(resolve(frontendSource, 'game/campaign.json')).equals(readFileSync(backendCampaignFixture));
+  if (staleFiles.length > 0 || unexpectedFiles.length > 0 || staleFixture) {
+    console.error(`Backend game engine resources or campaign test fixture are missing, stale, or unnecessary:\n${[...staleFiles, ...unexpectedFiles, ...(staleFixture ? ['test fixture campaign.json'] : [])].map(path => `  - ${path}`).join('\n')}\nRun: npm run sync:backend-engine`);
     process.exitCode = 1;
   } else {
     console.log(`Backend game engine resources are current (${requiredFiles.length} files).`);
@@ -59,6 +62,8 @@ if (missingFiles.length > 0) {
     mkdirSync(dirname(destination), { recursive: true });
     copyFileSync(resolve(frontendSource, path), destination);
   }
+  mkdirSync(dirname(backendCampaignFixture), {recursive: true});
+  copyFileSync(resolve(frontendSource, 'game/campaign.json'), backendCampaignFixture);
   const unexpectedFiles = listFiles(backendEngine).filter(path => !requiredFiles.includes(path));
   if (unexpectedFiles.length > 0) {
     console.error(`Unexpected backend game engine files remain:\n${unexpectedFiles.map(path => `  - ${path}`).join('\n')}\nRemove only obsolete files after confirming they are unused.`);

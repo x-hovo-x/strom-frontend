@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import campaignFixture from '../../src/game/campaign.json' with {type: 'json'};
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"offline"}' }));
@@ -13,6 +14,11 @@ test.beforeEach(async ({ page }) => {
       simulation: {ok: true, fault: null, warnings: [], components: {}, nodes: {}, sourceCurrent: 0.09, totalPower: 0.81, equivalentResistance: 100},
     })});
   });
+  await page.route('**/api/game/content', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({revision: 1, content: campaignFixture}),
+  }));
   await page.addInitScript(() => localStorage.setItem('strom_lang', 'en'));
   await page.goto('/');
   await expect(page.locator('.hero')).toBeVisible();
@@ -395,6 +401,45 @@ test('sign-in dialog is keyboard trapped, makes the page inert, and restores foc
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
   await expect(page.locator('header')).toHaveJSProperty('inert', false);
+});
+
+test('regular users cannot access the admin editor', async ({page}) => {
+  await page.route('**/api/auth/me', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({userId: 'player', username: 'player', displayName: 'Player', roles: ['USER']}),
+  }));
+  await page.goto('/admin');
+  await expect(page.locator('.admin-message')).toContainText('does not have the administrator role');
+  await expect(page.locator('#admin-campaign-json')).toHaveCount(0);
+  await expect(page.locator('[data-admin="publish"]')).toHaveCount(0);
+});
+
+test('administrator edits and publishes a revisioned campaign from /admin', async ({page}) => {
+  let publishedRequest;
+  await page.route('**/api/auth/me', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({userId: 'admin', username: 'admin', displayName: 'Admin', roles: ['USER', 'ADMIN']}),
+  }));
+  await page.route('**/api/admin/campaign', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({revision: 3, content: campaignFixture})});
+    }
+    publishedRequest = route.request().postDataJSON();
+    return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({revision: 4, content: publishedRequest.content})});
+  });
+  await page.goto('/admin');
+  await expect(page.locator('#admin-campaign-json')).toBeVisible();
+  await expect(page.locator('#admin-campaign-json')).toBeEnabled();
+  await page.locator('#admin-content-item').selectOption('chapter:1');
+  await page.locator('[data-structured-field="title"][data-language="en"]').fill('First steps in current');
+  await expect(page.locator('#admin-campaign-json')).toHaveValue(/First steps in current/);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('[data-admin="publish"]').click();
+  await expect(page.locator('.admin-message')).toContainText('Campaign published');
+  expect(publishedRequest.expectedRevision).toBe(3);
+  expect(publishedRequest.content.chapters[0].title.en).toBe('First steps in current');
 });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {

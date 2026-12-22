@@ -470,3 +470,26 @@ h1, h2, h3, h4, button, .field, .automation-rule { overflow-wrap: anywhere; }
 @media (max-width: 900px) { .progress-chapter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .progress-attempt { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .progress-attempt strong { grid-column: 1 / -1; grid-row: 2; } }
 @media (max-width: 560px) { .progress-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .progress-chapter-grid { grid-template-columns: minmax(0, 1fr); } .progress-attempt { font-size: 10px; } .progress-record-stats { gap: 7px 12px; } }
+.campaign-state { max-width: 720px; margin: 3rem auto; padding: 2rem; text-align: center; border: 1px solid var(--border); border-radius: 1.5rem; background: #fff; }
+.admin-page { min-height: 100vh; padding: clamp(1rem, 3vw, 2.5rem); background: #f5f7fa; }
+.admin-header { display: flex; justify-content: space-between; align-items: center; max-width: 1200px; margin: 0 auto 2rem; }
+.admin-card { max-width: 1200px; margin: 0 auto; padding: clamp(1rem, 3vw, 2.5rem); border: 1px solid var(--border); border-radius: 1.5rem; background: #fff; box-shadow: 0 10px 35px #23364912; }
+.admin-card h1 { margin: .25rem 0 .5rem; }
+.admin-toolbar, .admin-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.admin-user { margin-right: auto; font-weight: 700; }
+.admin-login { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: end; gap: 1rem; max-width: 760px; }
+.admin-login .field { margin: 0; }
+.admin-file-label { margin-top: 1rem; }
+.admin-card textarea { min-height: min(65vh, 780px); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .86rem; line-height: 1.5; tab-size: 2; }
+.admin-localized-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: .75rem; }
+.admin-localized-field { min-width: 0; margin: 0; padding: .8rem; border: 1px solid var(--border); border-radius: .75rem; }
+.admin-localized-field label { display: grid; grid-template-columns: 2rem minmax(0, 1fr); align-items: start; gap: .5rem; margin: .55rem 0; color: var(--muted); font-size: .75rem; font-weight: 700; }
+.admin-localized-field textarea { width: 100%; min-height: 3.25rem; font: inherit; font-size: .9rem; resize: vertical; }
+.admin-structured { margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: 1rem; background: #f9fafc; }
+.admin-structured > .field { max-width: 700px; }
+.admin-structured .admin-help { margin: .75rem 0 0; }
+.admin-help { color: var(--muted); }
+.admin-message { padding: .8rem 1rem; border-radius: .75rem; background: #edf1fc; }
+.header-admin-link { max-width: 13rem; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; font-size: 12px; font-weight: 700; text-decoration: none; }
+.header-admin-link:hover { background: #f3f6fd; }
+@media (max-width: 600px) { .admin-header { align-items: flex-start; gap: 1rem; } .admin-actions > button { flex: 1 1 42%; min-height: 44px; } .admin-card { border-radius: 1rem; } }

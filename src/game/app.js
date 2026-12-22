@@ -3,6 +3,7 @@ import {attachVerificationEmail, getStoredUser, getToken, login, logout, registe
 import {solveCircuit} from '../physics/solver.js';
 import {canAccessFreePlay, canAccessMission} from './access.js';
 import {CHAPTERS, CURRICULUM_REFERENCES, isUnlocked, LEVELS} from './campaign.js';
+import {loadCampaignContent} from './content.js';
 import {componentByType, COMPONENTS, createComponent} from './catalog.js';
 import {designMode, designPayload, mergeDesigns, readDesign} from './designs.js';
 import {bindEditor, disposeEditorInteractions, inspectorHtml, libraryHtml, workspaceHtml} from './editor.js';
@@ -21,7 +22,6 @@ import {
   loadProgress,
   mergeProgressEntry,
   progressSummary,
-  readStorage,
   reconcileProgressSnapshot,
   recordAttempt,
   validCircuit,
@@ -35,7 +35,7 @@ let modalReturnSelection = null;
 const starter = () => ({ components: [createComponent('battery', 'battery', 240, 280), createComponent('bulb', 'bulb', 650, 280)], wires: [], home: createHome() });
 const experimentStates = Object.fromEntries(EXPERIMENTS.map(({ id }) => [id, createExperiment(id)]));
 const state = {
-  user: getStoredUser(), screen: 'campaign', level: null, chapter: 1,
+  user: getStoredUser(), screen: 'campaign', level: null, chapter: 1, campaignLoading: true, campaignError: false,
   history: createHistory(starter()), viewport: { x: 0, y: 0, width: 1000, height: 620 },
   selected: null, selectedKind: null, pending: null, simulation: 'stopped', result: null,
   hintsUsed: 0, answer: '', startedAt: Date.now(), completion: null, notice: null, learningGuide: null,
@@ -43,7 +43,7 @@ const state = {
   busy: false, online: false, savedId: null,
   experiments: experimentStates, experimentKind: 'capacitor', experimentReturnScreen: 'campaign',
 };
-let campaign = LEVELS;
+let campaign = [];
 let progress = loadProgress(state.user);
 let syncing = null;
 let syncAgain = false;
@@ -120,17 +120,6 @@ function firstGuide(level) {
   if (contextual && !seen.includes(contextual)) return contextual;
   if (!seen.includes('wiring')) return 'wiring';
   return null;
-}
-
-function validCampaign(levels) {
-  return Array.isArray(levels) && levels.length === 100 && new Set(levels.map(level => level?.id)).size === 100
-    && levels.every(level => level && Number.isInteger(level.id) && level.id >= 1 && level.id <= 100
-      && Number.isInteger(level.chapterId) && level.chapterId >= 1 && level.chapterId <= 10
-      && ['de', 'en', 'ru'].every(language => typeof level.title?.[language] === 'string' && typeof level.description?.[language] === 'string')
-      && Array.isArray(level.hints) && level.hints.length > 0 && Array.isArray(level.prerequisites)
-      && level.prerequisites.every(id => Number.isInteger(id) && id > 0 && id < level.id)
-      && Array.isArray(level.availableComponents) && Array.isArray(level.validationRules)
-      && validCircuit(level.starter, COMPONENTS));
 }
 
 function saveDraft() {
@@ -268,7 +257,7 @@ function reconcileEditorState() {
 
 function headerHtml() {
   const summary = progressSummary(progress);
-  return `<header class="topbar"><a class="brand" href="#" data-nav="campaign"><span class="brand-mark">ϟ</span><span>${t('brand')}<small>${t('tagline')}</small></span></a><nav aria-label="${t('campaign')}">${[['campaign', '◈'], ['laboratory', '⚗'], ['home', '⌂'], ['experiments', '⚙'], ['progress', '☆']].map(([key, icon]) => `<button data-nav="${key}" class="nav-link ${(state.screen === key || (key === 'laboratory' && state.screen === 'editor' && !state.level)) ? 'active' : ''}"><span>${icon}</span>${t(key)}</button>`).join('')}</nav><div class="header-tools"><span class="star-counter">★ ${summary.stars}</span>${state.user ? `<button class="icon-button sync-button" data-action="sync" ${syncing === progress ? 'disabled' : ''} title="${t(syncLabel())}" aria-label="${t('syncNow')}">↻${pendingChanges() ? `<small>${pendingChanges()}</small>` : ''}</button>` : ''}<label class="language-label"><span class="sr-only">${t('language')}</span><select id="language">${LANGUAGES.map(language => `<option value="${language.code}" ${getLanguage() === language.code ? 'selected' : ''}>${language.label}</option>`).join('')}</select></label><button class="account-button" data-action="${state.user ? 'logout' : 'auth'}" title="${t(state.user ? 'signOut' : 'signIn')}">${state.user ? e(state.user.displayName || state.user.username) : t('signIn')}</button></div></header>`;
+  return `<header class="topbar"><a class="brand" href="#" data-nav="campaign"><span class="brand-mark">ϟ</span><span>${t('brand')}<small>${t('tagline')}</small></span></a><nav aria-label="${t('campaign')}">${[['campaign', '◈'], ['laboratory', '⚗'], ['home', '⌂'], ['experiments', '⚙'], ['progress', '☆']].map(([key, icon]) => `<button data-nav="${key}" class="nav-link ${(state.screen === key || (key === 'laboratory' && state.screen === 'editor' && !state.level)) ? 'active' : ''}"><span>${icon}</span>${t(key)}</button>`).join('')}</nav><div class="header-tools"><span class="star-counter">★ ${summary.stars}</span>${state.user ? `<button class="icon-button sync-button" data-action="sync" ${syncing === progress ? 'disabled' : ''} title="${t(syncLabel())}" aria-label="${t('syncNow')}">↻${pendingChanges() ? `<small>${pendingChanges()}</small>` : ''}</button>` : ''}${state.user?.roles?.includes('ADMIN') ? `<a class="header-admin-link" href="/admin">${t('adminTitle')}</a>` : ''}<label class="language-label"><span class="sr-only">${t('language')}</span><select id="language">${LANGUAGES.map(language => `<option value="${language.code}" ${getLanguage() === language.code ? 'selected' : ''}>${language.label}</option>`).join('')}</select></label><button class="account-button" data-action="${state.user ? 'logout' : 'auth'}" title="${t(state.user ? 'signOut' : 'signIn')}">${state.user ? e(state.user.displayName || state.user.username) : t('signIn')}</button></div></header>`;
 }
 
 function heroArt() {
@@ -276,6 +265,8 @@ function heroArt() {
 }
 
 function campaignHtml() {
+  if (state.campaignLoading) return `<section class="campaign-state" role="status"><p>${t('campaignLoading')}</p></section>`;
+  if (!campaign.length) return `<section class="campaign-state" role="alert"><p>${t('campaignUnavailable')}</p><button class="primary" data-action="retry-campaign">${t('retry')}</button></section>`;
   const summary = progressSummary(progress);
   const next = campaign.find(level => !progress.levels.some(entry => entry.levelId === level.id && entry.completed)) || campaign[99];
   const chapter = CHAPTERS.find(item => item.id === state.chapter) || CHAPTERS[0];
@@ -494,6 +485,7 @@ function render() {
 
 async function action(name) {
   if (name === 'experiment-return') { returnFromExperiments(); return; }
+  if (name === 'retry-campaign') { await loadCampaign(); return; }
   if (['auth', 'save', 'load'].includes(name)) {
     if (!state.modal) {
       modalReturnFocus = focusIdentity();
@@ -877,6 +869,24 @@ async function importDesign(event) {
   } catch { state.notice = 'invalidImport'; render(); }
 }
 
+async function loadCampaign() {
+  state.campaignLoading = true;
+  state.campaignError = false;
+  render();
+  try {
+    await loadCampaignContent();
+    campaign = LEVELS;
+    state.campaignLoading = false;
+    state.campaignError = false;
+    if (state.user) await syncProgress();
+  } catch {
+    campaign = [];
+    state.campaignLoading = false;
+    state.campaignError = true;
+  }
+  if (state.screen === 'campaign') render();
+}
+
 document.addEventListener('keydown', event => {
   if (state.modal && event.key === 'Escape') { state.modal = null; render(); return; }
   if (state.modal && event.key === 'Tab') {
@@ -898,14 +908,5 @@ window.addEventListener('hashchange', handleVerificationFragment);
 handleVerificationFragment();
 if (state.user) {
   loadPreferences();
-  syncProgress();
 }
-request('/api/game/campaign', { signal: AbortSignal.timeout(8000) }).then(data => {
-  const levels = Array.isArray(data) ? data : data.levels;
-  if (validCampaign(levels)) {
-    campaign = levels; writeStorage('electrician_campaign_v1', levels); if (state.screen === 'campaign') render();
-  }
-}).catch(() => {
-  const cached = readStorage('electrician_campaign_v1', null);
-  if (validCampaign(cached)) { campaign = cached; if (state.screen === 'campaign') render(); }
-});
+loadCampaign();

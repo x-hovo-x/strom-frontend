@@ -19,6 +19,7 @@ const ruleFields = {
   protectionState: ['componentId', 'tripped'],
   warningPresent: ['code', 'componentId'],
   terminalConnection: ['from', 'to'],
+  switchControl: ['componentId', 'targetComponentId'],
   homeMission: ['mission'],
 };
 const numericFields = new Set(['count', 'minCurrent', 'maxCurrent', 'value', 'tolerance', 'mission']);

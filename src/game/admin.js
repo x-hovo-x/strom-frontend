@@ -312,7 +312,7 @@ function updateRuleKind(event) {
   if (!level) return;
   const index = Number(event.currentTarget.dataset.ruleKind);
   const kind = event.currentTarget.value;
-  const defaults = {powered: {kind, count: 1}, componentCount: {kind, count: 1}, sourceCurrent: {kind, value: 0, tolerance: 0}, equivalentResistance: {kind, value: 0, tolerance: 0}, branchCurrent: {kind, componentId: '', value: 0, tolerance: 0}, voltage: {kind, componentId: '', value: 0, tolerance: 0}, series: {kind, componentIds: []}, parallel: {kind, componentIds: []}, parameter: {kind, componentId: '', param: '', value: 0}, power: {kind, value: 0, tolerance: 0}, meterPlacement: {kind, componentId: '', targetComponentId: '', mode: 'current'}, meterInRange: {kind, componentId: ''}, protectionTrip: {kind, componentId: ''}, protectionState: {kind, componentId: '', tripped: true}, warningPresent: {kind, code: '', componentId: ''}, terminalConnection: {kind, from: '', to: ''}, homeMission: {kind, mission: 1}};
+  const defaults = {powered: {kind, count: 1}, componentCount: {kind, count: 1}, sourceCurrent: {kind, value: 0, tolerance: 0}, equivalentResistance: {kind, value: 0, tolerance: 0}, branchCurrent: {kind, componentId: '', value: 0, tolerance: 0}, voltage: {kind, componentId: '', value: 0, tolerance: 0}, series: {kind, componentIds: []}, parallel: {kind, componentIds: []}, parameter: {kind, componentId: '', param: '', value: 0}, power: {kind, value: 0, tolerance: 0}, meterPlacement: {kind, componentId: '', targetComponentId: '', mode: 'current'}, meterInRange: {kind, componentId: ''}, protectionTrip: {kind, componentId: ''}, protectionState: {kind, componentId: '', tripped: true}, warningPresent: {kind, code: '', componentId: ''}, terminalConnection: {kind, from: '', to: ''}, switchControl: {kind, componentId: '', targetComponentId: ''}, homeMission: {kind, mission: 1}};
   level.validationRules[index] = defaults[kind];
   changedLevel(true);
 }
@@ -391,7 +391,7 @@ async function runPreview() {
   state.busyPreview = true; state.preview = null; render();
   try {
     const circuit = cloneCampaign(state.workspace.history.value);
-    const result = await request('/api/admin/campaign/preview', {method: 'POST', body: JSON.stringify({content: state.content, levelId: level.id, circuit, home: circuit.home || null, hintsUsed: 0, calculationAnswer: null})});
+    const result = await request('/api/admin/campaign/preview', {method: 'POST', body: JSON.stringify({content: state.content, levelId: level.id, circuit, home: circuit.home || null, hintsUsed: 0, calculationAnswer: level.calculation?.answer ?? null})});
     if (version === state.draftVersion && selectedLevel()?.id === level.id) state.preview = {levelId: level.id, result};
   } catch (error) {
     if (version === state.draftVersion && selectedLevel()?.id === level.id) state.preview = {levelId: level.id, error: error.status === 403 ? 'adminDenied' : 'adminPreviewUnavailable'};

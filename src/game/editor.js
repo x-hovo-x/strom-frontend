@@ -70,28 +70,53 @@ function segmentMidpoint(circuit, wire, segmentIndex) {
   return {x: (from.x + to.x) / 2, y: (from.y + to.y) / 2};
 }
 
-function routeHandlesHtml(circuit, wire) {
+function endpointPosition(circuit, wire, side) {
+  const [componentId, terminal] = wire[side].split(':');
+  const component = circuit.components.find(item => item.id === componentId);
+  return component ? terminalPosition(component, terminal) : null;
+}
+
+function routeHandlesHtml(circuit, wire, reconnecting = null) {
   const selected = wire.points || [];
+  const endpoints = ['from', 'to'].map(side => {
+    const location = endpointPosition(circuit, wire, side);
+    if (!location) return '';
+    const active = reconnecting?.wireId === wire.id && reconnecting.side === side;
+    return `<circle class="wire-endpoint-handle ${active ? 'reconnecting' : ''}" data-wire-endpoint="${e(wire.id)}" data-endpoint-side="${side}" data-editor-focus="wire-endpoint:${e(wire.id)}:${side}" role="button" tabindex="0" aria-label="${e(t('wireEndpointHandle', {side: t(`wireEndpoint_${side}`)}))}" aria-pressed="${active}" cx="${location.x}" cy="${location.y}" r="12"/>`;
+  }).join('');
   const handles = selected.map((routePoint, index) => `<circle class="wire-bend-point" data-bend-point="${e(wire.id)}" data-point-index="${index}" data-editor-focus="bend:${e(wire.id)}:${index}" role="button" tabindex="0" aria-label="${e(t('bendPointLabel', { n: index + 1 }))}" cx="${routePoint.x}" cy="${routePoint.y}" r="10"/>`).join('');
+  const terminals = circuit.components.flatMap(component => (componentByType(component.type)?.terminals || []).map(terminal => terminalPosition(component, terminal)));
   const segmentCount = Math.max(1, selected.length + 1);
   const insertions = Array.from({length: segmentCount}, (_, index) => {
     const location = segmentMidpoint(circuit, wire, index);
+    if (terminals.some(terminal => Math.hypot(location.x - terminal.x, location.y - terminal.y) < 20)) return '';
     return `<circle class="wire-bend-insert" data-bend-insert="${e(wire.id)}" data-segment-index="${index}" data-editor-focus="bend-insert:${e(wire.id)}:${index}" role="button" tabindex="0" aria-label="${e(t('insertBendPoint'))}" cx="${location.x}" cy="${location.y}" r="8"/>`;
   }).join('');
-  return `<g class="wire-route-controls" data-route-controls="${e(wire.id)}" aria-label="${e(t('wireRouteControls'))}">${insertions}${handles}</g>`;
+  return `<g class="wire-route-controls" data-route-controls="${e(wire.id)}" aria-label="${e(t('wireRouteControls'))}">${insertions}${handles}${endpoints}</g>`;
 }
 
 function refreshWireGroup(group, circuit, wire) {
   const path = wirePath(circuit, wire);
   group.querySelectorAll('.wire-hit, .wire-line, .wire-flow').forEach(item => item.setAttribute('d', path));
-  const controls = Array.from(group.ownerSVGElement.querySelectorAll('[data-route-controls]')).find(item => item.dataset.routeControls === wire.id);
-  controls?.querySelectorAll('[data-bend-point]').forEach(handle => {
-    const routePoint = wire.points?.[Number(handle.dataset.pointIndex)];
-    if (routePoint) { handle.setAttribute('cx', routePoint.x); handle.setAttribute('cy', routePoint.y); }
-  });
-  controls?.querySelectorAll('[data-bend-insert]').forEach(handle => {
-    const location = segmentMidpoint(circuit, wire, Number(handle.dataset.segmentIndex));
-    handle.setAttribute('cx', location.x); handle.setAttribute('cy', location.y);
+  const terminals = circuit.components.flatMap(component => (componentByType(component.type)?.terminals || []).map(terminal => terminalPosition(component, terminal)));
+  const controls = [...group.ownerSVGElement.querySelectorAll('[data-route-controls]')].filter(item => item.dataset.routeControls === wire.id);
+  controls.forEach(control => {
+    control.querySelectorAll('[data-bend-point]').forEach(handle => {
+      const routePoint = wire.points?.[Number(handle.dataset.pointIndex)];
+      if (routePoint) { handle.setAttribute('cx', routePoint.x); handle.setAttribute('cy', routePoint.y); }
+    });
+    control.querySelectorAll('[data-bend-insert]').forEach(handle => {
+      const location = segmentMidpoint(circuit, wire, Number(handle.dataset.segmentIndex));
+      if (terminals.some(terminal => Math.hypot(location.x - terminal.x, location.y - terminal.y) < 20)) {
+        handle.remove();
+        return;
+      }
+      handle.setAttribute('cx', location.x); handle.setAttribute('cy', location.y);
+    });
+    control.querySelectorAll('[data-wire-endpoint]').forEach(handle => {
+      const location = endpointPosition(circuit, wire, handle.dataset.endpointSide);
+      if (location) { handle.setAttribute('cx', location.x); handle.setAttribute('cy', location.y); }
+    });
   });
 }
 
@@ -177,14 +202,14 @@ export function workspaceHtml(state) {
   const highlightedTerminals = new Set(selectedWire ? [selectedWire.from, selectedWire.to] : []);
   const selectedSwitch = state.selectedKind === 'component'
     ? circuit.components.find(item => item.id === state.selected && item.type === 'switch') : null;
-  const workspaceTip = selectedSwitch ? 'switchSelectionTip' : selectedWire ? 'wireSelectionTip' : state.pending ? 'connectNext' : 'editorTip';
+  const workspaceTip = state.reconnecting ? 'wireReconnectTip' : selectedSwitch ? 'switchSelectionTip' : selectedWire ? 'wireSelectionTip' : state.pending ? 'connectNext' : 'editorTip';
   return `<div class="workspace-shell"><div class="workspace-label"><span class="status-dot ${powered ? 'active' : ''}"></span>${t(state.simulation === 'running' ? 'running' : state.simulation === 'paused' ? 'paused' : 'stopped')}</div><svg id="circuit-workspace" class="circuit-workspace" viewBox="${view.x} ${view.y} ${view.width} ${view.height}" aria-label="${t('laboratory')}" tabindex="0"><defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#cbd7df"/></pattern></defs><rect x="-10000" y="-10000" width="20000" height="20000" fill="url(#grid)"/>
     <g class="wires ${powered ? 'energized' : ''}">${circuit.wires.map((wire, index) => {
       const selected = selectedWire?.id === wire.id;
       return `<g class="wire-group ${selected ? 'selected' : ''}" data-wire="${e(wire.id)}" data-route-point-count="${wire.points?.length || 0}" data-editor-focus="wire:${e(wire.id)}" role="${selected ? 'group' : 'button'}" tabindex="${selected ? '-1' : '0'}" aria-label="${e(t('wireLabel', { from: terminalLabel(circuit, wire.from), to: terminalLabel(circuit, wire.to) }))}"><path class="wire-hit" d="${wirePath(circuit, wire)}"/><path class="wire-line" stroke="${COLORS[index % COLORS.length]}" d="${wirePath(circuit, wire)}"/>${flowing.has(wire.id) ? `<path class="wire-flow" d="${wirePath(circuit, wire)}"/>` : ''}</g>`;
     }).join('')}</g>
     ${circuit.components.map(component => nodeHtml(component, state, highlightedTerminals)).join('')}
-    ${selectedWire ? routeHandlesHtml(circuit, selectedWire) : ''}</svg>${selectedSwitch ? `<div class="workspace-switch-control" role="group" aria-label="${e(localized(componentByType('switch').name))}"><div><strong>${e(localized(componentByType('switch').name))}</strong><span data-switch-state>${switchStateHtml(selectedSwitch)}</span></div>${switchActionHtml(selectedSwitch, 'workspace')}</div>` : ''}<div class="zoom-controls"><button data-zoom="in" aria-label="${t('zoomIn')}">＋</button><button data-zoom="fit" aria-label="${t('fit')}">⌖</button><button data-zoom="out" aria-label="${t('zoomOut')}">−</button></div><p class="workspace-tip">${t(workspaceTip)}</p></div>`;
+    ${selectedWire ? routeHandlesHtml(circuit, selectedWire, state.reconnecting) : ''}</svg>${selectedSwitch ? `<div class="workspace-switch-control" role="group" aria-label="${e(localized(componentByType('switch').name))}"><div><strong>${e(localized(componentByType('switch').name))}</strong><span data-switch-state>${switchStateHtml(selectedSwitch)}</span></div>${switchActionHtml(selectedSwitch, 'workspace')}</div>` : ''}<div class="zoom-controls"><button data-zoom="in" aria-label="${t('zoomIn')}">＋</button><button data-zoom="fit" aria-label="${t('fit')}">⌖</button><button data-zoom="out" aria-label="${t('zoomOut')}">−</button></div><p class="workspace-tip">${t(workspaceTip)}</p></div>`;
 }
 
 function flowingWires(circuit, result) {
@@ -221,7 +246,7 @@ export function inspectorHtml(state) {
   const wire = state.selectedKind === 'wire' ? circuit.wires.find(item => item.id === state.selected) : null;
   if (wire) {
     const bendCount = wire.points?.length || 0;
-    return `<section class="panel inspector"><h2>${t('wireSelected')}</h2><p class="muted wire-endpoints">${e(t('wireEnds', { from: terminalLabel(circuit, wire.from), to: terminalLabel(circuit, wire.to) }))}</p><p class="muted wire-route-help">${t('wireRouteHelp', { count: bendCount })}</p><div class="wire-route-actions"><button type="button" data-route-action="add" data-editor-focus="wire-add-bend:${e(wire.id)}" ${bendCount >= MAX_WIRE_POINTS ? 'disabled' : ''}>＋ ${t('addBendPoint')}</button><button type="button" data-route-action="remove-last" data-editor-focus="wire-remove-bend:${e(wire.id)}" ${bendCount === 0 ? 'disabled' : ''}>− ${t('removeBendPoint')}</button><button type="button" data-route-action="reset" data-editor-focus="wire-reset-route:${e(wire.id)}" ${bendCount === 0 ? 'disabled' : ''}>${t('resetWireRoute')}</button></div><button class="danger-quiet" data-action="remove" data-editor-focus="wire-remove:${e(wire.id)}" aria-label="${t('removeWire')}">${t('removeWire')}</button></section>`;
+    return `<section class="panel inspector"><h2>${t('wireSelected')}</h2><p class="muted wire-endpoints">${e(t('wireEnds', { from: terminalLabel(circuit, wire.from), to: terminalLabel(circuit, wire.to) }))}</p><p class="muted wire-route-help">${t('wireRouteHelp', { count: bendCount })}</p><p class="muted wire-endpoint-help">${t(state.reconnecting?.wireId === wire.id ? 'wireReconnectTip' : 'wireEndpointHelp')}</p><div class="wire-route-actions"><button type="button" data-route-action="add" data-editor-focus="wire-add-bend:${e(wire.id)}" ${bendCount >= MAX_WIRE_POINTS ? 'disabled' : ''}>＋ ${t('addBendPoint')}</button><button type="button" data-route-action="remove-last" data-editor-focus="wire-remove-bend:${e(wire.id)}" ${bendCount === 0 ? 'disabled' : ''}>− ${t('removeBendPoint')}</button><button type="button" data-route-action="reset" data-editor-focus="wire-reset-route:${e(wire.id)}" ${bendCount === 0 ? 'disabled' : ''}>${t('resetWireRoute')}</button></div><button class="danger-quiet" data-action="remove" data-editor-focus="wire-remove:${e(wire.id)}" aria-label="${t('removeWire')}">${t('removeWire')}</button></section>`;
   }
   if (!component) return `<section class="panel inspector"><h2>${t('properties')}</h2><p class="muted">${t('selectComponent')}</p></section>`;
   const definition = componentByType(component.type);
@@ -361,6 +386,10 @@ export function bindEditor(root, state, { mutate, render, changed }) {
     render();
   };
   const connect = terminal => {
+    if (state.reconnecting) {
+      reconnectEndpoint(state.reconnecting.wireId, state.reconnecting.side, terminal);
+      return;
+    }
     if (!state.pending) { state.pending = terminal; render(); return; }
     if (terminal !== state.pending) {
       const from = state.pending;
@@ -371,8 +400,113 @@ export function bindEditor(root, state, { mutate, render, changed }) {
     state.pending = null;
     render();
   };
+  const reconnectEndpoint = (wireId, side, terminal) => {
+    const wire = state.history.value.wires.find(item => item.id === wireId);
+    const [componentId, terminalName] = String(terminal).split(':');
+    const component = state.history.value.components.find(item => item.id === componentId);
+    const validTerminal = componentByType(component?.type)?.terminals?.includes(terminalName);
+    if (!wire || !validTerminal) return false;
+    if (wire[side] === terminal) {
+      state.reconnecting = null;
+      render();
+      return false;
+    }
+    const other = wire[side === 'from' ? 'to' : 'from'];
+    const duplicate = terminal === other || state.history.value.wires.some(item => item.id !== wireId
+      && ((item.from === terminal && item.to === other) || (item.to === terminal && item.from === other)));
+    if (duplicate) {
+      state.reconnecting = null;
+      state.notice = 'wireAlreadyConnected';
+      render();
+      return false;
+    }
+    state.reconnecting = null;
+    state.pending = null;
+    state.selected = wireId;
+    state.selectedKind = 'wire';
+    mutate(circuit => {
+      const selectedWire = circuit.wires.find(item => item.id === wireId);
+      if (selectedWire) selectedWire[side] = terminal;
+    });
+    return true;
+  };
+  const beginEndpointDrag = (handle, event) => {
+    const wireId = handle.dataset.wireEndpoint;
+    const side = handle.dataset.endpointSide;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let active = true;
+    let moved = false;
+    let highlightedTerminal = null;
+    const cleanup = () => {
+      if (!active) return;
+      active = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('keydown', onKeyDown);
+      svg.removeEventListener('lostpointercapture', onLostCapture);
+      highlightedTerminal?.classList.remove('wire-reconnect-target');
+      handle.classList.remove('dragging');
+      if (cancelActiveGesture === abort) cancelActiveGesture = null;
+      if (svg.hasPointerCapture?.(pointerId)) svg.releasePointerCapture(pointerId);
+    };
+    const abort = renderAfter => {
+      if (!active) return;
+      cleanup();
+      if (renderAfter) render();
+    };
+    const onMove = next => {
+      if (!active || next.pointerId !== pointerId) return;
+      if (Math.hypot(next.clientX - startX, next.clientY - startY) > 3) moved = true;
+      if (!moved) return;
+      const location = point(next);
+      handle.setAttribute('cx', location.x);
+      handle.setAttribute('cy', location.y);
+      handle.classList.add('dragging');
+      const terminal = document.elementFromPoint(next.clientX, next.clientY)?.closest('[data-terminal]') || null;
+      if (terminal !== highlightedTerminal) {
+        highlightedTerminal?.classList.remove('wire-reconnect-target');
+        highlightedTerminal = terminal;
+        highlightedTerminal?.classList.add('wire-reconnect-target');
+      }
+    };
+    const onUp = next => {
+      if (!active || next.pointerId !== pointerId) return;
+      if (!moved) {
+        cleanup();
+        state.selected = wireId;
+        state.selectedKind = 'wire';
+        state.pending = null;
+        state.reconnecting = {wireId, side};
+        render();
+        return;
+      }
+      const terminal = document.elementFromPoint(next.clientX, next.clientY)?.closest('[data-terminal]')?.dataset.terminal;
+      cleanup();
+      if (terminal) reconnectEndpoint(wireId, side, terminal);
+      else render();
+    };
+    const onCancel = next => { if (next.pointerId === pointerId) abort(true); };
+    const onLostCapture = next => { if (next.pointerId === pointerId) abort(true); };
+    const onBlur = () => abort(true);
+    const onKeyDown = next => { if (next.key === 'Escape') { next.preventDefault(); abort(true); } };
+    cancelActiveGesture?.(false);
+    cancelActiveGesture = abort;
+    try { svg.setPointerCapture(pointerId); } catch { /* Window listeners still handle cancellation. */ }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('keydown', onKeyDown);
+    svg.addEventListener('lostpointercapture', onLostCapture);
+  };
   svg.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !event.isPrimary) return;
+    const endpointHandle = event.target.closest('[data-wire-endpoint]');
+    if (endpointHandle) { event.preventDefault(); event.stopPropagation(); beginEndpointDrag(endpointHandle, event); return; }
     const bendHandle = event.target.closest('[data-bend-point]');
     if (bendHandle) { event.preventDefault(); event.stopPropagation(); beginBendDrag(bendHandle, event); return; }
     const insertionHandle = event.target.closest('[data-bend-insert]');
@@ -457,6 +591,14 @@ export function bindEditor(root, state, { mutate, render, changed }) {
     document.addEventListener('keydown', onKeyDown);
     svg.addEventListener('lostpointercapture', onLostCapture);
     event.preventDefault();
+  });
+  svg.addEventListener('click', event => {
+    if (!state.reconnecting) return;
+    const terminal = event.target.closest('[data-terminal]');
+    if (!terminal) return;
+    event.preventDefault();
+    event.stopPropagation();
+    reconnectEndpoint(state.reconnecting.wireId, state.reconnecting.side, terminal.dataset.terminal);
   });
   const zoom = (factor, center = { x: state.viewport.x + state.viewport.width / 2, y: state.viewport.y + state.viewport.height / 2 }) => {
     const view = state.viewport;
@@ -627,6 +769,22 @@ export function bindEditor(root, state, { mutate, render, changed }) {
     });
   });
   svg.onkeydown = event => {
+    if (event.key === 'Escape' && state.reconnecting) {
+      event.preventDefault(); event.stopPropagation();
+      state.reconnecting = null;
+      render();
+      return;
+    }
+    const endpointHandle = event.target.closest('[data-wire-endpoint]');
+    if (endpointHandle && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault(); event.stopPropagation();
+      state.selected = endpointHandle.dataset.wireEndpoint;
+      state.selectedKind = 'wire';
+      state.pending = null;
+      state.reconnecting = {wireId: endpointHandle.dataset.wireEndpoint, side: endpointHandle.dataset.endpointSide};
+      render();
+      return;
+    }
     const bendHandle = event.target.closest('[data-bend-point]');
     if (bendHandle) {
       const keyDeltas = {ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12]};

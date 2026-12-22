@@ -39,7 +39,7 @@ const state = {
   user: getStoredUser(), screen: 'campaign', level: null, chapter: 1, campaignLoading: true, campaignError: false,
   history: createHistory(starter()), viewport: { x: 0, y: 0, width: 1000, height: 620 },
   selected: null, selectedKind: null, pending: null, simulation: 'stopped', result: null,
-  hintsUsed: 0, answer: '', startedAt: Date.now(), completion: null, notice: null, learningGuide: null,
+  hintsUsed: 0, answer: '', calculationSubmitted: false, predictionNotice: null, startedAt: Date.now(), completion: null, notice: null, learningGuide: null,
   modal: null, authTab: 'login', authError: null, authNotice: null, pendingUsername: '', pendingEmail: '', verificationEmailSent: false,
   busy: false, online: false, savedId: null,
   experiments: experimentStates, experimentKind: 'capacitor', experimentReturnScreen: 'campaign',
@@ -126,7 +126,7 @@ function firstGuide(level) {
 function saveDraft() {
   if (!['editor', 'home'].includes(state.screen)) return;
   progress.drafts ||= {};
-  progress.drafts[draftId()] = { circuit: clone(state.history.value), hintsUsed: state.hintsUsed, answer: state.answer, savedId: state.savedId };
+  progress.drafts[draftId()] = { circuit: clone(state.history.value), hintsUsed: state.hintsUsed, answer: state.answer, calculationSubmitted: state.calculationSubmitted, savedId: state.savedId };
   if (isHome()) progress.drafts.home = progress.drafts[draftId()];
   persist();
 }
@@ -150,7 +150,9 @@ function openWorkspace(level = null, home = false) {
   state.savedId = progress.circuits.some(item => item.id === draft?.savedId) ? draft.savedId : null;
   state.hintsUsed = Math.min(level?.hints.length || 0, Math.max(0, Number(draft?.hintsUsed) || 0));
   state.answer = String(draft?.answer ?? '');
-  state.pending = null; state.selected = null; state.selectedKind = null; state.completion = null; state.notice = null;
+  state.calculationSubmitted = Boolean(level?.calculation && draft?.calculationSubmitted);
+  state.predictionNotice = null;
+  state.pending = null; state.reconnecting = null; state.selected = null; state.selectedKind = null; state.completion = null; state.notice = null;
   state.simulation = 'stopped'; state.result = null; state.startedAt = Date.now();
   state.viewport = { x: 0, y: 0, width: 1000, height: 620 };
   render();
@@ -230,6 +232,7 @@ function returnFromExperiments() {
 function changed() {
   validationRevision++;
   state.completion = null;
+  state.reconnecting = null;
   if (state.simulation === 'running') state.result = solveCircuit(state.history.value);
   else { state.result = null; state.simulation = 'stopped'; }
   saveDraft();
@@ -269,12 +272,14 @@ function campaignHtml() {
   if (state.campaignLoading) return `<section class="campaign-state" role="status"><p>${t('campaignLoading')}</p></section>`;
   if (!campaign.length) return `<section class="campaign-state" role="alert"><p>${t('campaignUnavailable')}</p><button class="primary" data-action="retry-campaign">${t('retry')}</button></section>`;
   const summary = progressSummary(progress);
-  const next = campaign.find(level => !progress.levels.some(entry => entry.levelId === level.id && entry.completed)) || campaign[99];
+  const incomplete = level => !progress.levels.some(entry => entry.levelId === level.id && entry.completed);
+  const next = campaign.find(level => !level.optionalPractice && incomplete(level) && isUnlocked(level, progress.levels))
+    || campaign.find(level => incomplete(level) && isUnlocked(level, progress.levels)) || campaign[99];
   const chapter = CHAPTERS.find(item => item.id === state.chapter) || CHAPTERS[0];
   return `<section class="hero"><div class="hero-copy"><span class="eyebrow">${t('heroEyebrow')}</span><h1>${t('heroTitle')}</h1><p>${t('heroBody')}</p><div class="button-row"><button class="primary large" data-level="${next.id}">${t('continue')} <span>→</span></button><button class="text-button" data-nav="laboratory">${t('explore')} ↗</button></div><div class="hero-meta"><span>◉ ${t('chapters')}</span><span>✦ ${summary.xp} XP</span></div></div>${heroArt()}</section><section class="journey"><div class="section-title"><div><span class="eyebrow">${t('campaign')}</span><h2>${t('chapters')}</h2></div><span class="progress-pill">${summary.completed} / 100 ${t('complete')}</span></div><div class="chapter-tabs" role="tablist" aria-label="${t('chapters')}">${CHAPTERS.map(item => `<button id="chapter-tab-${item.id}" role="tab" aria-controls="chapter-panel" aria-selected="${item.id === state.chapter}" tabindex="${item.id === state.chapter ? 0 : -1}" data-ui-focus="chapter-${item.id}" data-chapter="${item.id}" class="chapter-tab ${item.id === state.chapter ? 'active' : ''}"><span>${String(item.id).padStart(2, '0')}</span>${e(localized(item.title || item.name))}</button>`).join('')}</div><div id="chapter-panel" role="tabpanel" aria-labelledby="chapter-tab-${state.chapter}" tabindex="0"><div class="chapter-heading"><div class="chapter-emblem">${['ϟ', 'V', 'Ω', '↔', '⑂', 'P', '♢', '◇', '↻', '⌂'][state.chapter - 1]}</div><div><span class="eyebrow">${t('chapter', { n: state.chapter })}</span><h3>${e(localized(chapter.title || chapter.name))}</h3>${chapter.description ? `<p>${e(localized(chapter.description))}</p>` : ''}</div></div><div class="level-grid">${campaign.filter(level => level.chapterId === state.chapter).map(level => {
     const entry = progress.levels.find(item => item.levelId === level.id && item.completed);
     const unlocked = isUnlocked(level, progress.levels);
-    return `<button class="level-card ${entry ? 'level-complete' : ''} ${!unlocked ? 'level-locked' : ''}" data-level="${level.id}" ${!unlocked ? 'disabled' : ''} title="${e(unlocked ? localized(level.description) : t('locked', { n: level.id - 1 }))}"><div class="level-card-top"><span class="level-number">${String(level.id).padStart(2, '0')}</span><span class="level-status">${entry ? '✓' : unlocked ? '→' : '⌑'}</span></div>${curriculumBand(level)}<h4>${e(localized(level.title))}</h4><p>${e(localized(level.description))}</p><div class="level-card-bottom"><span class="level-stars">${'★'.repeat(entry?.stars || 0)}<span>${'☆'.repeat(3 - (entry?.stars || 0))}</span></span><small>${level.xpReward} XP</small></div></button>`;
+    return `<button class="level-card ${entry ? 'level-complete' : ''} ${!unlocked ? 'level-locked' : ''}" data-level="${level.id}" ${!unlocked ? 'disabled' : ''} title="${e(unlocked ? localized(level.description) : t('locked', { n: level.id - 1 }))}"><div class="level-card-top"><span class="level-number">${String(level.id).padStart(2, '0')}</span><span class="level-status">${entry ? '✓' : unlocked ? '→' : '⌑'}</span></div>${curriculumBand(level)}${level.optionalPractice ? `<span class="optional-practice-badge">${t('optionalPractice')}</span>` : ''}<h4>${e(localized(level.title))}</h4><p>${e(localized(level.description))}</p><div class="level-card-bottom"><span class="level-stars">${'★'.repeat(entry?.stars || 0)}<span>${'☆'.repeat(3 - (entry?.stars || 0))}</span></span><small>${level.xpReward} XP</small></div></button>`;
   }).join('')}</div></div><aside class="curriculum-note">ⓘ ${t('curriculum')} ${curriculumLinksHtml()}</aside></section>`;
 }
 
@@ -288,11 +293,19 @@ function missionHtml() {
         : [82, 88].includes(level.id) ? 'motor'
           : [83, 84].includes(level.id) ? 'induction'
             : level.id === 86 ? 'transformer' : null;
-  return `<section class="mission-panel"><div class="mission-info"><span class="eyebrow">${t('level', { n: level.id })} · ${t('objective')} ${curriculumBand(level)}</span><h1>${e(localized(level.title))}</h1><p>${e(localized(level.description))}</p><ul>${listText(level.instructions).map(line => `<li>${e(line)}</li>`).join('')}</ul><details><summary>${t('learning')}</summary><ul>${listText(level.learningObjectives || level.objectives).map(line => `<li>${e(line)}</li>`).join('')}</ul>${curriculumLinksHtml(level.curriculumReferences || [])}</details></div><div class="mission-actions">${level.calculation ? `<label class="field calculation-field">${e(localized(level.calculation.prompt) || t('calculation'))}<input id="calculation-answer" type="text" inputmode="decimal" autocomplete="off" aria-describedby="calculation-number-guidance" value="${e(state.answer)}"><small id="calculation-number-guidance">${t('calculationNumberGuidance')}</small></label>` : ''}<button class="primary" data-action="check">✓ ${t('check')}</button><button data-action="hint" ${state.hintsUsed >= level.hints.length ? 'disabled' : ''}>☀ ${t('hint')} <small>${state.hintsUsed} / ${level.hints.length}</small></button>${experiment ? `<button data-experiment="${experiment}">⚙ ${t('experimentTry')}</button>` : ''}</div>${revealedHints.length ? `<ol class="hint-message" aria-label="${t('hint')}">${revealedHints.map(hint => `<li>${e(localized(hint))}</li>`).join('')}</ol>` : ''}</section>`;
+  return `<section class="mission-panel">
+    <div class="mission-info"><span class="eyebrow">${t('level', { n: level.id })} · ${t('objective')} ${curriculumBand(level)}</span><h1>${e(localized(level.title))}</h1><p>${e(localized(level.description))}</p><ul>${listText(level.instructions).map(line => `<li>${e(line)}</li>`).join('')}</ul><details><summary>${t('learning')}</summary><ul>${listText(level.learningObjectives || level.objectives).map(line => `<li>${e(line)}</li>`).join('')}</ul>${curriculumLinksHtml(level.curriculumReferences || [])}</details></div>
+    ${level.calculation ? `<ol class="calculation-stages" aria-label="${t('calculationStages')}"><li class="${state.calculationSubmitted ? 'stage-complete' : 'stage-active'}">${t('stagePredict')}</li><li class="${state.calculationSubmitted ? 'stage-active' : ''}">${t('stageBuildMeasure')}</li></ol>` : ''}
+    <div class="mission-actions">
+      ${level.calculation ? `<div class="field calculation-field"><label for="calculation-answer">${e(localized(level.calculation.prompt) || t('calculation'))}</label><input id="calculation-answer" type="text" inputmode="decimal" autocomplete="off" aria-describedby="calculation-number-guidance" value="${e(state.answer)}"><small id="calculation-number-guidance">${t('calculationNumberGuidance')}</small><button type="button" class="prediction-confirm" data-action="submit-prediction">${t(state.calculationSubmitted ? 'predictionConfirmed' : 'confirmPrediction')}</button><small class="prediction-feedback ${state.predictionNotice === 'predictionCorrect' ? 'success' : ''}" role="status">${state.predictionNotice ? t(state.predictionNotice) : ''}</small></div>` : ''}
+      <button class="primary" data-action="check" ${level.calculation && !state.calculationSubmitted ? 'disabled' : ''}>✓ ${t('check')}</button><button data-action="hint" ${state.hintsUsed >= level.hints.length ? 'disabled' : ''}>☀ ${t('hint')} <small>${state.hintsUsed} / ${level.hints.length}</small></button>${experiment ? `<button data-experiment="${experiment}">⚙ ${t('experimentTry')}</button>` : ''}
+    </div>
+    ${revealedHints.length ? `<ol class="hint-message" aria-label="${t('hint')}">${revealedHints.map(hint => `<li>${e(localized(hint))}</li>`).join('')}</ol>` : ''}
+  </section>`;
 }
 
 function toolbarHtml() {
-  return `<div class="editor-toolbar"><div class="button-row">${!isHome() ? `<button class="primary" data-action="start">▶ ${t('start')}</button><button data-action="pause" ${state.simulation !== 'running' ? 'disabled' : ''}>Ⅱ ${t('pause')}</button><button data-action="stop">■ ${t('stop')}</button><button data-action="learning-guide" data-editor-focus="learning-guide-toggle">ⓘ ${t('showGuide')}</button><span class="toolbar-divider"></span>` : ''}<button data-action="undo" ${!state.history.canUndo ? 'disabled' : ''} title="${t('undo')} (Ctrl+Z)">↶ <span>${t('undo')}</span></button><button data-action="redo" ${!state.history.canRedo ? 'disabled' : ''} title="${t('redo')} (Ctrl+Shift+Z)">↷ <span>${t('redo')}</span></button></div><div class="button-row"><button data-action="reset">↻ ${t('reset')}</button><button data-action="save">↓ ${t('save')}</button><button data-action="load">↥ ${t('load')}</button><button data-action="export" title="${t('export')}">{ }</button><label class="file-button" title="${t('import')}">↑<span class="sr-only">${t('import')}</span><input id="import-file" type="file" accept="application/json,.json"></label></div></div>`;
+  return `<div class="editor-toolbar"><div class="button-row">${!isHome() ? `<button class="primary" data-action="start" ${state.level?.calculation && !state.calculationSubmitted ? 'disabled' : ''}>▶ ${t('start')}</button><button data-action="pause" ${state.simulation !== 'running' ? 'disabled' : ''}>Ⅱ ${t('pause')}</button><button data-action="stop">■ ${t('stop')}</button><button data-action="learning-guide" data-editor-focus="learning-guide-toggle">ⓘ ${t('showGuide')}</button><span class="toolbar-divider"></span>` : ''}<button data-action="undo" ${!state.history.canUndo ? 'disabled' : ''} title="${t('undo')} (Ctrl+Z)">↶ <span>${t('undo')}</span></button><button data-action="redo" ${!state.history.canRedo ? 'disabled' : ''} title="${t('redo')} (Ctrl+Shift+Z)">↷ <span>${t('redo')}</span></button></div><div class="button-row"><button data-action="reset">↻ ${t('reset')}</button><button data-action="save">↓ ${t('save')}</button><button data-action="load">↥ ${t('load')}</button><button data-action="export" title="${t('export')}">{ }</button><label class="file-button" title="${t('import')}">↑<span class="sr-only">${t('import')}</span><input id="import-file" type="file" accept="application/json,.json"></label></div></div>`;
 }
 
 function resultHtml() {
@@ -320,12 +333,16 @@ function resultHtml() {
   const efficiencyIssues = efficiency ? (efficiency.removableDevices?.length || 0) + (efficiency.unusedConnections?.length || 0)
     + (efficiency.redundantRules?.length || 0) + (efficiency.extraComponents || 0) : 0;
   const efficiencyFeedback = completion.complete ? `<div class="score-efficiency ${completion.efficient ? 'efficient' : 'needs-review'}"><strong>${t(completion.efficient ? 'scoreEfficient' : 'scoreEfficiencyReview')}</strong>${!completion.efficient ? `<ul>${state.level.kind === 'home' ? `${efficiency?.removableDevices?.length ? `<li>${t('scoreRemovableDevices', {count: efficiency.removableDevices.length})}</li>` : ''}${efficiency?.unusedConnections?.length ? `<li>${t('scoreUnusedConnections', {count: efficiency.unusedConnections.length})}</li>` : ''}${efficiency?.redundantRules?.length ? `<li>${t('scoreRedundantRules', {count: efficiency.redundantRules.length})}</li>` : ''}${efficiency?.limited ? `<li>${t('scoreEfficiencyLimited')}</li>` : ''}` : efficiencyIssues ? `<li>${t('scoreExtraComponents', {count: efficiency.extraComponents})}</li>` : ''}</ul>` : ''}${state.level.kind === 'home' ? `<p>${t('efficiencyScope')}</p>` : ''}</div>` : '';
-  return `<section class="result-banner ${completion.complete ? 'result-success' : ''}" role="status"><div><h2>${t(completion.complete ? 'success' : completion.calculationWrong ? 'calculationWrong' : 'tryAgain')}</h2>${completion.complete ? `<span class="result-stars">${'★'.repeat(completion.stars)}${'☆'.repeat(3 - completion.stars)}</span> <strong>${completion.xp} XP</strong><p class="muted">${t('scoringInfo')}</p>${efficiencyFeedback}` : failures ? `<ul>${failures}</ul>` : ''}</div>${completion.complete && state.level.id < 100 ? `<button class="primary" data-level="${state.level.id + 1}">${t('next')} →</button>` : ''}</section>`;
+  const completed = level => progress.levels.some(entry => entry.levelId === level.id && entry.completed);
+  const nextRequired = campaign.find(level => level.id > state.level.id && !level.optionalPractice && !completed(level) && isUnlocked(level, progress.levels));
+  return `<section class="result-banner ${completion.complete ? 'result-success' : ''}" role="status"><div><h2>${t(completion.complete ? 'success' : completion.calculationWrong ? 'calculationWrong' : 'tryAgain')}</h2>${completion.complete ? `<span class="result-stars">${'★'.repeat(completion.stars)}${'☆'.repeat(3 - completion.stars)}</span> <strong>${completion.xp} XP</strong><p class="muted">${t('scoringInfo')}</p>${efficiencyFeedback}` : failures ? `<ul>${failures}</ul>` : ''}</div>${completion.complete && nextRequired ? `<button class="primary" data-level="${nextRequired.id}">${t('next')} →</button>` : ''}</section>`;
 }
 
 function workspacePageHtml() {
   const available = state.level?.availableComponents || COMPONENTS.map(item => item.type);
-  return `<div class="workspace-heading"><button class="text-button" data-nav="campaign">← ${t('back')}</button><span class="sync-label">● ${t(state.user ? syncLabel() : 'guest')}</span></div>${missionHtml()}${!state.level && isHome() ? `<div class="page-heading"><span class="eyebrow">${t('home')}</span><h1>${t('homeIntro')}</h1><p>${t('homeBody')}</p></div>` : ''}${!isHome() && state.learningGuide ? learningGuideHtml(state.learningGuide, state.history.value) : ''}${toolbarHtml()}${resultHtml()}${isHome() ? homeHtml(state.history.value.home) : `<div class="editor-layout">${libraryHtml(available)}<div class="editor-center">${workspaceHtml(state)}<div class="formula-strip"><span>${t('formulas')}</span><b>U = R × I</b><b>P = U × I</b><b>E = P × t</b></div></div><aside class="editor-sidebar">${inspectorHtml(state)}${simulationViewHtml(state)}</aside></div><p class="model-note">ⓘ ${t('modelNote')}</p>`}`;
+  const formula = state.level?.calculation && state.hintsUsed >= 2 ? ({current: 'I = U / R', resistance: 'R = U / I', voltage: 'U = R × I', power: 'P = U × I'})[state.level.calculation.quantity] : null;
+  const formulaNote = formula ? `<div class="formula-strip"><span>${t('formulas')}</span><b>${formula}</b></div>` : '';
+  return `<div class="workspace-heading"><button class="text-button" data-nav="campaign">← ${t('back')}</button><span class="sync-label">● ${t(state.user ? syncLabel() : 'guest')}</span></div>${missionHtml()}${!state.level && isHome() ? `<div class="page-heading"><span class="eyebrow">${t('home')}</span><h1>${t('homeIntro')}</h1><p>${t('homeBody')}</p></div>` : ''}${!isHome() && state.learningGuide ? learningGuideHtml(state.learningGuide, state.history.value) : ''}${toolbarHtml()}${resultHtml()}${isHome() ? homeHtml(state.history.value.home) : `<div class="editor-layout">${libraryHtml(available)}<div class="editor-center">${workspaceHtml(state)}${formulaNote}</div><aside class="editor-sidebar">${inspectorHtml(state)}${simulationViewHtml(state)}</aside></div><p class="model-note">ⓘ ${t('modelNote')}</p>`}`;
 }
 
 function progressHtml() {
@@ -439,7 +456,20 @@ function render() {
   root.querySelectorAll('[data-open-save]').forEach(button => button.onclick = () => openSaved(button.dataset.openSave));
   root.querySelectorAll('[data-delete-save]').forEach(button => button.onclick = () => deleteSaved(button.dataset.deleteSave));
   const answer = root.querySelector('#calculation-answer');
-  if (answer) answer.oninput = () => { state.answer = answer.value; saveDraft(); };
+  if (answer) answer.oninput = () => {
+    state.answer = answer.value;
+    if (state.calculationSubmitted) {
+      state.calculationSubmitted = false;
+      state.predictionNotice = 'confirmPredictionFirst';
+      state.simulation = 'stopped';
+      state.result = null;
+      state.completion = null;
+      saveDraft();
+      render();
+      return;
+    }
+    saveDraft();
+  };
   const file = root.querySelector('#import-file');
   if (file) file.onchange = importDesign;
   if (['editor', 'home'].includes(state.screen)) {
@@ -503,7 +533,22 @@ async function action(name) {
   if (name === 'dismiss') state.notice = null;
   if (name === 'logout') { saveDraft(); logout(); state.user = null; state.online = false; state.screen = 'campaign'; state.level = null; state.savedId = null; state.modal = null; progress = loadProgress(null); render(); return; }
   if (name === 'sync') { await syncProgress(); return; }
-  if (name === 'start') { state.simulation = 'running'; state.result = solveCircuit(state.history.value); }
+  if (name === 'submit-prediction') {
+    const calculation = state.level?.calculation;
+    if (!calculation) return;
+    const answer = parseLocalizedNumber(state.answer);
+    state.calculationSubmitted = answer !== null && Math.abs(answer - calculation.answer) <= calculation.tolerance;
+    state.predictionNotice = state.calculationSubmitted ? 'predictionCorrect' : 'predictionIncorrect';
+    state.completion = null;
+    if (state.calculationSubmitted) {
+      state.predictionNotice = 'predictionCorrect';
+      saveDraft();
+    }
+  }
+  if (name === 'start') {
+    if (state.level?.calculation && !state.calculationSubmitted) { state.predictionNotice = 'confirmPredictionFirst'; render(); return; }
+    state.simulation = 'running'; state.result = solveCircuit(state.history.value);
+  }
   if (name === 'pause') state.simulation = 'paused';
   if (name === 'stop') { state.simulation = 'stopped'; state.result = null; }
   if (name === 'undo' || name === 'redo') { state.history[name](); reconcileEditorState(); changed(); }
@@ -545,6 +590,7 @@ async function action(name) {
 async function checkSolution() {
   const level = state.level;
   if (!level) return;
+  if (level.calculation && !state.calculationSubmitted) { state.predictionNotice = 'confirmPredictionFirst'; render(); return; }
   if (!canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
   const circuit = clone(state.history.value);
   const circuitSnapshot = JSON.stringify(circuit);

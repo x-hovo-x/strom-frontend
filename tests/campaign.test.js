@@ -92,7 +92,7 @@ test('100 authored levels, ten chapters, complete translations and valid prerequ
       assert.equal(level.kind, 'circuit');
       const supportedRules = new Set(['powered', 'componentCount', 'sourceCurrent', 'equivalentResistance', 'branchCurrent', 'voltage',
         'series', 'parallel', 'parameter', 'power', 'meterPlacement', 'meterInRange', 'protectionTrip', 'protectionState',
-        'warningPresent', 'terminalConnection']);
+        'warningPresent', 'terminalConnection', 'switchControl']);
       assert.ok(level.validationRules.every((rule) => supportedRules.has(rule.kind)), `level ${level.id} has unsupported rule`);
       assert.equal(validateLevel(level, level.starter, {ok: true, components: {}, sourceCurrent: 0}).complete, false);
     } else {
@@ -195,7 +195,8 @@ test('real solver fixtures meet current, series, parallel and combined campaign 
       connect(`${loads.at(-1).id}:n`, `${source.id}:n`);
     }
     const result = solveCircuit(circuit);
-    assert.equal(validateLevel(level, circuit, result).complete, true, `level ${id}: ${JSON.stringify(validateLevel(level, circuit, result).failures)}`);
+    const validation = validateLevel(level, circuit, result, level.calculation?.answer ?? null);
+    assert.equal(validation.complete, true, `level ${id}: ${JSON.stringify(validation.failures)}`);
     assert.equal(validateLevel(level, level.starter, solveCircuit(level.starter)).complete, false, `starter ${id} is not solved`);
   }
 });
@@ -206,4 +207,46 @@ test('all 90 authored circuit starters run through the real solver and remain in
     const validation = validateLevel(level, level.starter, result);
     assert.equal(validation.complete, false, `starter ${level.id} unexpectedly completes: ${JSON.stringify(result)}`);
   }
+});
+
+test('opening missions progress from repair and switching to prediction, measurement and design', () => {
+  assert.deepEqual(LEVELS.slice(0, 6).map(level => level.title.en), [
+    'First light', 'Repair the circuit', 'Switch the light on and off', 'Predict first: current', 'Measure the current', 'Design for a target current',
+  ]);
+  assert.equal(LEVELS[1].starter.wires.length, 1);
+  assert.equal(LEVELS[2].validationRules.some(rule => rule.kind === 'switchControl'), true);
+  assert.equal(LEVELS[3].calculation.answer, 0.03);
+  assert.equal(LEVELS[4].requiredComponents.ammeter, 1);
+  assert.equal(LEVELS[5].calculation.answer, 300);
+  assert.ok(LEVELS.slice(6, 10).every(level => level.optionalPractice === true && level.prerequisites.includes(6)));
+  assert.ok(LEVELS[10].prerequisites.includes(6));
+});
+
+test('server campaign evaluator requires a correct prediction and verifies switch control', {skip: !solveCircuit && 'solver not supplied'}, () => {
+  const switchLevel = levelById(3);
+  const switched = clone(switchLevel.starter);
+  switched.components.find(component => component.id === 'control').params.closed = true;
+  switched.wires = [wire('source:p', 'control:p'), wire('control:n', 'load:p'), wire('load:n', 'source:n')];
+  const switchedResult = solveCircuit(switched);
+  assert.equal(validateLevel(switchLevel, switched, switchedResult).complete, true);
+  const bypass = clone(switched);
+  bypass.wires.push(wire('source:p', 'load:p', 'bypass'));
+  assert.equal(validateLevel(switchLevel, bypass, solveCircuit(bypass)).complete, false);
+
+  const calculationLevel = levelById(4);
+  const calculationCircuit = clone(calculationLevel.starter);
+  calculationCircuit.components.find(component => component.id === 'control').params.closed = true;
+  calculationCircuit.wires = [wire('source:p', 'control:p'), wire('control:n', 'load:p'), wire('load:n', 'source:n')];
+  const calculationResult = solveCircuit(calculationCircuit);
+  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult).failures.some(failure => failure.code === 'calculationAnswer'), true);
+  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult, 0.05).complete, false);
+  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult, 0.03).complete, true);
+
+  const targetLevel = levelById(6);
+  const targetCircuit = clone(targetLevel.starter);
+  targetCircuit.components.find(component => component.id === 'load').params.resistance = 300;
+  targetCircuit.wires = [wire('source:p', 'load:p'), wire('load:n', 'source:n')];
+  const targetResult = solveCircuit(targetCircuit);
+  assert.equal(validateLevel(targetLevel, targetCircuit, targetResult, 300).complete, true);
+  assert.equal(validateLevel(targetLevel, targetCircuit, targetResult, 200).complete, false);
 });

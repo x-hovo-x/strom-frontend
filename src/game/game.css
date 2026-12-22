@@ -79,6 +79,7 @@ main { max-width: 1500px; margin: 0 auto; padding: 32px clamp(18px, 4vw, 65px) 4
 .level-number { background: #eaf0fd; color: #526bc1; width: 35px; height: 35px; border-radius: 10px; display: grid; place-items: center; font-size: 14px; }
 .level-locked .level-number { background: #eaeef3; color: #8c99a7; }
 .level-status { color: #8998a9; font-size: 19px; }
+.optional-practice-badge { display: inline-flex; margin: 0 0 8px; padding: 4px 8px; border-radius: 999px; background: #f0eef9; color: #665b94; font-size: 9px; font-weight: 750; }
 .level-card h4 { font-size: 13px; line-height: 1.45; margin: 0 0 8px; color: #34495c; }
 .level-card p { color: #6d7f90; font-size: 11px; font-weight: 450; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 34px; margin-bottom: 17px; }
 .level-card-bottom { display: flex; justify-content: space-between; align-items: center; gap: 4px; border-top: 1px solid #f0f2f5; padding-top: 12px; }
@@ -112,6 +113,13 @@ footer p { max-width: 720px; margin: 0; }
 .mission-info summary { color: #3b61b1; cursor: pointer; }
 .mission-actions { display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 .mission-actions small { opacity: .7; }
+.calculation-stages { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.calculation-stages li { flex: 1 1 180px; padding: 10px 13px; border: 1px solid #d5dfeb; border-radius: 9px; background: #fff; color: #64788a; font-size: 12px; font-weight: 700; }
+.calculation-stages li.stage-active { border-color: #7087d8; background: #e8edff; color: #3d58b7; }
+.calculation-stages li.stage-complete { border-color: #92c8b0; background: #e9f6ef; color: #267750; }
+.prediction-confirm { width: 100%; }
+.prediction-feedback { min-height: 1.4em; color: #a64b37; }
+.prediction-feedback.success { color: #267750; }
 .hint-message { grid-column: 1 / -1; color: #836527; font-size: 13px; line-height: 1.6; background: #fff7df; border: 1px solid #ecddab; padding: 13px 17px 13px 36px; border-radius: 10px; display: grid; gap: 7px; }
 .learning-guide { display: grid; gap: 8px; margin-bottom: 16px; border-color: #cbd9ed; background: linear-gradient(110deg, #fff, #f3f7ff); }
 .learning-guide-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -175,7 +183,12 @@ footer p { max-width: 720px; margin: 0; }
 .wire-bend-point { fill: #fff3ad; stroke: #bd8219; stroke-width: 3; cursor: grab; touch-action: none; }
 .wire-bend-point:active { cursor: grabbing; }
 .wire-bend-point:focus-visible, .wire-bend-insert:focus-visible { stroke: #d65b57; stroke-width: 4; filter: drop-shadow(0 0 3px #fff); }
-.wire-bend-point, .wire-bend-insert { pointer-events: all; }
+.wire-bend-point, .wire-bend-insert, .wire-endpoint-handle { pointer-events: all; }
+.wire-endpoint-handle { fill: #dff4e9; stroke: #268064; stroke-width: 3; cursor: grab; touch-action: none; }
+.wire-endpoint-handle:hover, .wire-endpoint-handle.reconnecting { fill: #ffe28a; stroke: #cf5a52; stroke-width: 4; }
+.wire-endpoint-handle.dragging { pointer-events: none; fill: #fff3ad; stroke: #bd8219; }
+.wire-endpoint-handle:focus-visible { stroke: #d65b57; stroke-width: 4; filter: drop-shadow(0 0 3px #fff); }
+.terminal.wire-reconnect-target circle:not(.terminal-hit) { fill: #c9f0df; stroke: #1e9b65; stroke-width: 5; filter: drop-shadow(0 0 4px #fff); }
 .wire-bend-insert { fill: #fff; fill-opacity: .92; stroke: #657f98; stroke-width: 2; cursor: copy; touch-action: none; opacity: .8; }
 .wire-bend-insert:hover { fill: #dff4e9; stroke: #278460; opacity: 1; }
 .terminal.wire-endpoint-selected circle:not(.terminal-hit) { fill: #ffe28a; stroke: #cf5a52; stroke-width: 4; }
@@ -204,6 +217,7 @@ footer p { max-width: 720px; margin: 0; }
 .inspector .button-row button { padding: 7px 8px; font-size: 11px; }
 .inspector .wire-endpoints { overflow-wrap: anywhere; line-height: 1.6; }
 .wire-route-help { overflow-wrap: anywhere; line-height: 1.55; }
+.wire-endpoint-help { overflow-wrap: anywhere; line-height: 1.55; }
 .wire-route-actions { display: grid; gap: 7px; margin: 11px 0 15px; }
 .wire-route-actions button { min-height: 42px; white-space: normal; }
 .measurement { display: flex; gap: 9px; align-items: center; justify-content: space-between; margin-bottom: 17px; }

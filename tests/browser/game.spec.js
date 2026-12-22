@@ -333,6 +333,77 @@ test('wire bend points are movable, cancel safely, undoable and saved with the c
   await expect(page.locator('[data-bend-point]')).toHaveCount(1);
 });
 
+test('a wire endpoint can be reconnected by selecting a new terminal or dragging it', async ({page}) => {
+  await signInAsVerified(page);
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await connect(page, 'battery:p', 'bulb:n');
+  await connect(page, 'bulb:p', 'battery:n');
+  const wire = page.locator('[data-wire][aria-label*="Battery · Terminal p to Light bulb · Terminal n"]');
+  await wire.focus();
+  await page.keyboard.press('Enter');
+  await expect(wire).toHaveClass(/selected/);
+  const wireId = await wire.getAttribute('data-wire');
+  const selectedWire = page.locator(`[data-wire="${wireId}"]`);
+  await page.locator('[data-route-action="add"]').click();
+  await expect(page.locator('[data-wire-endpoint]')).toHaveCount(2);
+  const endpoint = page.locator('[data-wire-endpoint][data-endpoint-side="to"]');
+  const originalLabel = await selectedWire.getAttribute('aria-label');
+
+  await endpoint.click();
+  await expect(page.locator('[data-wire-endpoint][data-endpoint-side="to"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-terminal="bulb:p"]').click();
+  expect(await selectedWire.getAttribute('aria-label')).not.toBe(originalLabel);
+  await expect(selectedWire).toHaveAttribute('data-route-point-count', '1');
+  await page.locator('[data-action="undo"]').click();
+  await expect(selectedWire).toHaveAttribute('aria-label', originalLabel);
+
+  const handle = page.locator('[data-wire-endpoint][data-endpoint-side="to"]');
+  const box = await handle.boundingBox();
+  const target = await page.locator('[data-terminal="bulb:p"]').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {steps: 6});
+  await page.mouse.up();
+  expect(await selectedWire.getAttribute('aria-label')).not.toBe(originalLabel);
+  await expect(selectedWire).toHaveAttribute('data-route-point-count', '1');
+  await page.locator('[data-action="undo"]').click();
+  await expect(selectedWire).toHaveAttribute('aria-label', originalLabel);
+});
+
+test('a calculation mission blocks wrong predictions and sends the confirmed answer for validation', async ({page}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('electrician_v1_guest', JSON.stringify({
+      levels: [1, 2, 3].map(levelId => ({levelId, completed: true, stars: 1, xp: 10, attempts: 1})),
+      drafts: {}, circuits: [], pending: [], learningGuides: ['wiring'],
+    }));
+  });
+  await page.goto('/');
+  await page.locator('.level-card[data-level="4"]').click();
+  await expect(page.locator('.calculation-stages')).toBeVisible();
+  await expect(page.locator('[data-action="start"]')).toBeDisabled();
+  await expect(page.locator('[data-action="check"]')).toBeDisabled();
+
+  await page.locator('#calculation-answer').fill('0.02');
+  await page.locator('[data-action="submit-prediction"]').click();
+  await expect(page.locator('.prediction-feedback')).toContainText('Not yet');
+  await expect(page.locator('[data-action="start"]')).toBeDisabled();
+
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('[data-action="hint"]').click();
+  await expect(page.locator('.hint-message')).toContainText('0.03 A');
+  await page.locator('#calculation-answer').fill('0.03');
+  await page.locator('[data-action="submit-prediction"]').click();
+  await expect(page.locator('.prediction-feedback')).toContainText('Correct');
+  await expect(page.locator('[data-action="start"]')).toBeEnabled();
+
+  const validationRequest = page.waitForRequest(request => request.url().includes('/api/game/validate'));
+  await page.locator('[data-action="check"]').click();
+  const payload = (await validationRequest).postDataJSON();
+  expect(payload.calculationAnswer).toBe(0.03);
+  await expect(page.locator('.result-banner')).toContainText('Not quite yet');
+});
+
 test('selecting a switch reveals an undoable control with localized open and close actions', async ({ page }) => {
   await signInAsVerified(page);
   await page.locator('.topbar [data-nav="laboratory"]').click();

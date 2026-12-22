@@ -1,5 +1,6 @@
 import {componentByType} from './catalog.js';
 import {assessHomeEfficiency} from './home-model.js';
+import {solveCircuit} from '../physics/solver.js';
 
 export let CHAPTERS = [];
 export let LEVELS = [];
@@ -55,9 +56,10 @@ export function isUnlocked(level, progress = {}) {
  * Numeric tolerance is absolute, inclusive, in the same SI unit as value.
  * Failures: {code: rule.kind, params: {...rule without kind}}, or codes
  * invalidLevel/invalidCircuit/solverFault/solverUnavailable/unknownRule/homeValidationRequired.
- * No wire-count, placement, exact circuit serialization or calculation-answer
- * checks. Alternative valid circuits are welcome. Caller scores only on success;
- * calculation answers affect score, not electrical completion.
+ * switchControl {componentId, targetComponentId}: re-solves with that switch
+ * forced open and closed; only a target load controlled by the switch passes.
+ * Calculation answers are required for completion when a level declares one.
+ * Alternative valid circuits are welcome.
  */
 
 function close(actual, expected, tolerance = 0) {
@@ -127,7 +129,7 @@ function connectedInParallel(graph, ids) {
   });
 }
 
-export function validateLevel(level, circuit, result) {
+export function validateLevel(level, circuit, result, calculationAnswer = null) {
   const failures = [];
   const fail = (code, params) => failures.push(params ? {code, params} : {code});
   if (!level || !Array.isArray(level.validationRules) || !level.validationRules.length) {
@@ -152,6 +154,9 @@ export function validateLevel(level, circuit, result) {
   }
   if (Array.isArray(level.availableComponents) && circuit.components.some(({type}) => !level.availableComponents.includes(type))) {
     fail('componentUnavailable');
+  }
+  if (level.calculation && !close(calculationAnswer, level.calculation.answer, level.calculation.tolerance)) {
+    fail('calculationAnswer', {quantity: level.calculation.quantity, unit: level.calculation.unit});
   }
   for (const [type, count] of Object.entries(level.requiredComponents || {})) {
     if (circuit.components.filter((component) => component.type === type).length < count) fail('componentCount', {type, count});
@@ -245,6 +250,25 @@ export function validateLevel(level, circuit, result) {
       case 'terminalConnection':
         passed = graph.nodeFor(rule.from) === graph.nodeFor(rule.to);
         break;
+      case 'switchControl': {
+        const control = circuit.components.find(component => component.id === rule.componentId && component.type === 'switch');
+        const target = circuit.components.find(component => component.id === rule.targetComponentId);
+        if (!control || !target || control.id === target.id) break;
+        const currentForSwitchState = closed => {
+          const variant = {
+            ...circuit,
+            components: circuit.components.map(component => component.id === control.id
+              ? {...component, params: {...component.params, closed}}
+              : component),
+          };
+          const solved = solveCircuit(variant);
+          return solved.ok ? Math.abs(solved.components?.[target.id]?.current ?? 0) : null;
+        };
+        const closedCurrent = currentForSwitchState(true);
+        const openCurrent = currentForSwitchState(false);
+        passed = closedCurrent !== null && openCurrent !== null && closedCurrent > 1e-6 && openCurrent <= 1e-6;
+        break;
+      }
       default:
         fail('unknownRule', {kind});
         continue;

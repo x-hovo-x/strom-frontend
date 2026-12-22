@@ -1,6 +1,7 @@
 import './game.css';
-import {getStoredUser, getToken, login, logout, register, request} from '../api.js';
+import {attachVerificationEmail, getStoredUser, getToken, login, logout, register, request, resendVerification, verifyEmail} from '../api.js';
 import {solveCircuit} from '../physics/solver.js';
+import {canAccessFreePlay, canAccessMission} from './access.js';
 import {CHAPTERS, CURRICULUM_REFERENCES, isUnlocked, LEVELS} from './campaign.js';
 import {componentByType, COMPONENTS, createComponent} from './catalog.js';
 import {designMode, designPayload, mergeDesigns, readDesign} from './designs.js';
@@ -38,7 +39,8 @@ const state = {
   history: createHistory(starter()), viewport: { x: 0, y: 0, width: 1000, height: 620 },
   selected: null, selectedKind: null, pending: null, simulation: 'stopped', result: null,
   hintsUsed: 0, answer: '', startedAt: Date.now(), completion: null, notice: null, learningGuide: null,
-  modal: null, authTab: 'login', busy: false, online: false, savedId: null,
+  modal: null, authTab: 'login', authError: null, authNotice: null, pendingUsername: '', pendingEmail: '', verificationEmailSent: false,
+  busy: false, online: false, savedId: null,
   experiments: experimentStates, experimentKind: 'capacitor', experimentReturnScreen: 'campaign',
 };
 let campaign = LEVELS;
@@ -141,6 +143,10 @@ function saveDraft() {
 
 function openWorkspace(level = null, home = false) {
   saveDraft();
+  if ((!level && !canAccessFreePlay(state.user)) || (level && !canAccessMission(state.user, level.id))) {
+    promptRegistration(level ? 'guestLimit' : 'freePlayAccountRequired');
+    return false;
+  }
   state.level = level;
   state.screen = home || level?.kind === 'home' || level?.chapterId === 10 ? 'home' : 'editor';
   state.learningGuide = state.screen === 'editor' ? firstGuide(level) : null;
@@ -159,9 +165,14 @@ function openWorkspace(level = null, home = false) {
   state.viewport = { x: 0, y: 0, width: 1000, height: 620 };
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
+  return true;
 }
 
 function navigate(screen) {
+  if (['laboratory', 'home', 'experiments'].includes(screen) && !canAccessFreePlay(state.user)) {
+    promptRegistration('freePlayAccountRequired');
+    return;
+  }
   if (screen === 'experiments') { openExperiments(); return; }
   if (state.screen === 'experiments') pauseActiveExperiment();
   if (screen === 'laboratory') { openWorkspace(); return; }
@@ -175,6 +186,10 @@ function pauseActiveExperiment() {
 }
 
 function openExperiments(kind = null) {
+  if (!canAccessFreePlay(state.user)) {
+    promptRegistration('freePlayAccountRequired');
+    return;
+  }
   if (state.screen !== 'experiments') {
     saveDraft();
     state.experimentReturnScreen = state.screen;
@@ -187,6 +202,32 @@ function openExperiments(kind = null) {
   state.screen = 'experiments';
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function promptRegistration(notice = 'guestLimit') {
+  saveDraft();
+  const legacyUnverifiedAccount = state.user && state.user.emailVerified !== true;
+  modalReturnFocus = focusIdentity();
+  state.modal = 'auth';
+  state.authTab = legacyUnverifiedAccount ? 'verification' : 'register';
+  state.authError = null;
+  state.authNotice = legacyUnverifiedAccount ? 'verificationRequired' : notice;
+  if (legacyUnverifiedAccount) {
+    state.pendingUsername = state.user.username || '';
+    state.pendingEmail = state.user.email || '';
+  }
+  render();
+}
+
+function promptSignIn(notice = 'sessionExpired') {
+  saveDraft();
+  modalReturnFocus = focusIdentity();
+  state.modal = 'auth';
+  state.authTab = 'login';
+  state.authError = null;
+  state.authNotice = notice;
+  state.pendingUsername = state.user?.username || '';
+  render();
 }
 
 function returnFromExperiments() {
@@ -302,11 +343,20 @@ function progressHtml() {
 function modalHtml() {
   if (!state.modal) return '';
   let content = '';
-  if (state.modal === 'auth') content = `<div class="auth-tabs"><button data-auth-tab="login" data-ui-focus="auth-tab-login" class="${state.authTab === 'login' ? 'active' : ''}">${t('signIn')}</button><button data-auth-tab="register" data-ui-focus="auth-tab-register" class="${state.authTab === 'register' ? 'active' : ''}">${t('register')}</button></div><form id="auth-form"><label class="field">${t('username')}<input name="username" data-modal-focus="auth-username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" autocomplete="username"></label>${state.authTab === 'register' ? `<label class="field">${t('displayName')}<input name="displayName" data-modal-focus="auth-displayName" required maxlength="60" autocomplete="nickname"></label>` : ''}<label class="field">${t('password')}<input name="password" data-modal-focus="auth-password" type="password" required minlength="4" maxlength="100" autocomplete="${state.authTab === 'login' ? 'current-password' : 'new-password'}"></label><button class="primary full" ${state.busy ? 'disabled' : ''}>${state.busy ? t('loading') : t(state.authTab === 'login' ? 'signIn' : 'register')}</button><p class="form-error" role="alert">${state.authError ? t('authError') : ''}</p></form>`;
+  if (state.modal === 'auth') {
+    if (state.authTab === 'pending') {
+      content = `<h2>${t('verificationTitle')}</h2><p>${t('verificationPending', {email: e(state.pendingEmail || '')})}</p><p class="${state.verificationEmailSent ? 'verification-status-sent' : 'form-error'}">${t(state.verificationEmailSent ? 'verificationSent' : 'verificationEmailUnavailable')}</p><div class="button-row"><button class="primary" data-auth-tab="verification">${t('resendVerification')}</button><button data-auth-tab="login">${t('signIn')}</button></div>`;
+    } else if (state.authTab === 'verification') {
+      content = `<h2>${t('verificationTitle')}</h2><p>${t('verificationLegacyHelp')}</p><form id="auth-form"><label class="field">${t('username')}<input name="username" data-modal-focus="auth-username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="username" value="${e(state.pendingUsername)}"></label><label class="field">${t('password')}<input name="password" data-modal-focus="auth-password" type="password" required minlength="4" maxlength="64" autocomplete="current-password"></label><label class="field">${t('email')}<input name="email" data-modal-focus="auth-email" type="email" maxlength="254" autocomplete="email" value="${e(state.pendingEmail)}"><small>${t('verificationEmailOptional')}</small></label><button class="primary full" ${state.busy ? 'disabled' : ''}>${state.busy ? t('loading') : t('resendVerification')}</button><p class="form-error" role="alert">${state.authError ? t(state.authError) : ''}</p></form><button class="text-button" data-auth-tab="login">${t('signIn')}</button>`;
+    } else {
+      content = `<div class="auth-tabs"><button data-auth-tab="login" data-ui-focus="auth-tab-login" class="${state.authTab === 'login' ? 'active' : ''}">${t('signIn')}</button><button data-auth-tab="register" data-ui-focus="auth-tab-register" class="${state.authTab === 'register' ? 'active' : ''}">${t('register')}</button></div>${state.authNotice ? `<p class="access-notice" role="status">${t(state.authNotice)}</p>` : ''}${state.authNotice === 'verificationSuccess' ? `<p class="verification-status-sent">${t('verificationSuccess')}</p>` : ''}<form id="auth-form"><label class="field">${t('username')}<input name="username" data-modal-focus="auth-username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="username" value="${state.authTab === 'login' ? e(state.pendingUsername) : ''}"></label>${state.authTab === 'register' ? `<label class="field">${t('displayName')}<input name="displayName" data-modal-focus="auth-displayName" required maxlength="60" autocomplete="nickname"></label><label class="field">${t('email')}<input name="email" data-modal-focus="auth-email" type="email" required maxlength="254" autocomplete="email"></label>` : ''}<label class="field">${t('password')}<input name="password" data-modal-focus="auth-password" type="password" required minlength="4" maxlength="64" autocomplete="${state.authTab === 'login' ? 'current-password' : 'new-password'}"></label><button class="primary full" ${state.busy ? 'disabled' : ''}>${state.busy ? t('loading') : t(state.authTab === 'login' ? 'signIn' : 'register')}</button><p class="form-error" role="alert">${state.authError ? t(state.authError) : ''}</p>${state.authError === 'verificationRequired' ? `<button type="button" class="text-button" data-auth-tab="verification">${t('attachOrResendEmail')}</button>` : ''}</form>`;
+    }
+  }
   const currentSave = progress.circuits.find(item => item.id === state.savedId);
   if (state.modal === 'save') content = `<h2>${t('save')}</h2><form id="save-form"><label class="field">${t('title')}<input name="title" data-modal-focus="save-title" required maxlength="100" value="${e(currentSave?.title || (state.level ? localized(state.level.title) : t(isHome() ? 'home' : 'laboratory')))}"></label><div class="button-row"><button class="primary" type="submit" value="save">${t(currentSave ? 'updateDesign' : 'save')}</button>${currentSave ? `<button type="submit" value="copy">${t('saveCopy')}</button>` : ''}</div></form>`;
   if (state.modal === 'load') content = `<h2>${t('saves')}</h2><div class="saved-list">${progress.circuits.map(saved => `<div><button data-open-save="${e(saved.id)}" data-modal-focus="save-open-${e(saved.id)}"><strong>${e(saved.title)}</strong><small>${t(designMode(saved) === 'home' ? 'home' : 'laboratory')} · ${new Date(saved.updatedAt).toLocaleDateString(getLanguage())}${saved.dirty || saved.id.startsWith('local_') ? ` · ${t('syncPending')}` : ''}</small></button><button data-delete-save="${e(saved.id)}" data-modal-focus="save-delete-${e(saved.id)}" class="danger-quiet">${t('remove')}</button></div>`).join('') || `<p>${t('noSaves')}</p>`}</div>`;
-  return `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${t(state.modal === 'auth' ? 'signIn' : state.modal === 'save' ? 'save' : 'saves')}" tabindex="-1"><button class="modal-close icon-button" data-action="close" data-ui-focus="modal-close" aria-label="${t('close')}">×</button>${content}</section></div>`;
+  const modalLabel = state.modal === 'auth' && ['pending', 'verification'].includes(state.authTab) ? 'verificationTitle' : state.modal === 'auth' ? 'signIn' : state.modal === 'save' ? 'save' : 'saves';
+  return `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-label="${t(modalLabel)}" tabindex="-1"><button class="modal-close icon-button" data-action="close" data-ui-focus="modal-close" aria-label="${t('close')}">×</button>${content}</section></div>`;
 }
 
 function render() {
@@ -375,7 +425,12 @@ function render() {
     render();
   };
   root.querySelectorAll('[data-progress-chapter]').forEach(button => button.onclick = () => { state.chapter = Number(button.dataset.progressChapter); navigate('campaign'); });
-  root.querySelectorAll('[data-level]').forEach(button => button.onclick = () => { const level = campaign.find(item => item.id === Number(button.dataset.level)); if (level && isUnlocked(level, progress.levels)) openWorkspace(level); });
+  root.querySelectorAll('[data-level]').forEach(button => button.onclick = () => {
+    const level = campaign.find(item => item.id === Number(button.dataset.level));
+    if (!level || !isUnlocked(level, progress.levels)) return;
+    if (!canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
+    openWorkspace(level);
+  });
   root.querySelectorAll('[data-action]').forEach(button => button.onclick = () => action(button.dataset.action));
   root.querySelector('#language').onchange = async event => {
     languageRevision++;
@@ -384,7 +439,7 @@ function render() {
     saveDraft(); persist(); render();
     if (state.user) syncProgress();
   };
-  root.querySelectorAll('[data-auth-tab]').forEach(button => button.onclick = () => { state.authTab = button.dataset.authTab; state.authError = false; render(); });
+  root.querySelectorAll('[data-auth-tab]').forEach(button => button.onclick = () => { state.authTab = button.dataset.authTab; state.authError = null; render(); });
   if (root.querySelector('#auth-form')) root.querySelector('#auth-form').onsubmit = authenticate;
   if (root.querySelector('#save-form')) root.querySelector('#save-form').onsubmit = saveDesign;
   root.querySelectorAll('[data-open-save]').forEach(button => button.onclick = () => openSaved(button.dataset.openSave));
@@ -447,7 +502,7 @@ async function action(name) {
         ? {start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection} : null;
     }
     state.modal = name;
-    if (name === 'auth') state.authError = false;
+    if (name === 'auth') { state.authError = null; state.authNotice = null; state.authTab = 'login'; }
   }
   if (name === 'close') state.modal = null;
   if (name === 'dismiss') state.notice = null;
@@ -495,6 +550,7 @@ async function action(name) {
 async function checkSolution() {
   const level = state.level;
   if (!level) return;
+  if (!canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
   const circuit = clone(state.history.value);
   const circuitSnapshot = JSON.stringify(circuit);
   const revision = ++validationRevision;
@@ -516,6 +572,11 @@ async function checkSolution() {
   } catch (error) {
     if (revision !== validationRevision || state.level?.id !== level.id || state.startedAt !== startedAt
       || JSON.stringify(state.history.value) !== circuitSnapshot || state.answer !== answerSnapshot || (state.user?.userId || null) !== userId) return;
+    if (error.status === 403) {
+      if (state.user?.emailVerified === true) promptSignIn();
+      else promptRegistration('guestLimit');
+      return;
+    }
     state.notice = error.status === 401 ? 'sessionExpired' : 'validationUnavailable';
     state.completion = {complete: false, failures: [{code: error.status === 400 ? 'serverRejected' : 'validationUnavailable'}]};
     render();
@@ -668,13 +729,37 @@ async function authenticate(event) {
   event.preventDefault();
   if (state.busy) return;
   const form = new FormData(event.target);
-  state.busy = true; state.authError = false;
+  const mode = state.authTab;
+  const username = String(form.get('username') || '').trim();
+  const password = String(form.get('password') || '');
+  state.busy = true; state.authError = null;
   event.target.querySelector('button').disabled = true;
   try {
+    if (mode === 'register') {
+      const email = String(form.get('email') || '').trim();
+      const response = await register(username, password, String(form.get('displayName') || '').trim(), email, getLanguage());
+      state.pendingUsername = username;
+      state.pendingEmail = email;
+      state.verificationEmailSent = response.emailSent === true;
+      state.authNotice = null;
+      state.authTab = 'pending';
+      return;
+    }
+    if (mode === 'verification') {
+      const email = String(form.get('email') || '').trim();
+      const response = email
+        ? await attachVerificationEmail(username, password, email, getLanguage())
+        : await resendVerification(username, password);
+      state.pendingUsername = username;
+      if (email) state.pendingEmail = email;
+      state.verificationEmailSent = response.emailSent === true;
+      state.authNotice = null;
+      state.authTab = 'pending';
+      return;
+    }
+
     const wasGuest = !state.user;
-    const registering = state.authTab === 'register';
-    if (state.authTab === 'login') await login(form.get('username'), form.get('password'));
-    else await register(form.get('username'), form.get('password'), form.get('displayName'));
+    await login(username, password);
     saveDraft();
     const guest = wasGuest ? clone(progress) : null;
     const previousUserId = state.user?.userId;
@@ -692,12 +777,39 @@ async function authenticate(event) {
       progress.guestDesignIds = [...new Set([...progress.guestDesignIds, ...guest.circuits.map(item => item.id)])];
     }
     if (previousUserId && previousUserId !== state.user.userId) { state.screen = 'campaign'; state.level = null; state.savedId = null; }
-    if (registering) { progress.language = getLanguage(); progress.languagePending = true; }
+    state.authNotice = null;
     state.modal = null; persist();
     await loadPreferences();
     await syncProgress();
-  } catch { state.authError = true; }
+  } catch (error) {
+    if (error.status === 403) {
+      state.authError = 'verificationRequired';
+      state.pendingUsername = username;
+    }
+    else if (error.status === 409) state.authError = 'accountConflict';
+    else if (error.status === 429) state.authError = 'verificationCooldown';
+    else state.authError = 'authError';
+  }
   finally { state.busy = false; render(); }
+}
+
+async function handleVerificationFragment() {
+  const match = window.location.hash.match(/^#verify=([A-Za-z0-9_-]{20,128})$/);
+  if (!match) return;
+  const token = match[1];
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  state.modal = 'auth';
+  state.authTab = 'login';
+  state.authNotice = 'verificationChecking';
+  state.authError = null;
+  render();
+  try {
+    await verifyEmail(token);
+    state.authNotice = 'verificationSuccess';
+  } catch {
+    state.authNotice = 'verificationFailure';
+  }
+  render();
 }
 
 async function saveDesign(event) {
@@ -727,10 +839,13 @@ async function loadCloudCircuits() {
 function openSaved(id) {
   const saved = readDesign(progress.circuits.find(item => item.id === id));
   if (!saved) { state.notice = 'invalidImport'; render(); return; }
+  const level = campaign.find(item => item.id === saved.levelId);
+  if ((saved.mode === 'home' || !level) && !canAccessFreePlay(state.user)) { promptRegistration('freePlayAccountRequired'); return; }
+  if (level && !canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
+  if (level && !isUnlocked(level, progress.levels)) { state.notice = 'levelLocked'; render(); return; }
   if (!confirm(t('confirmLoad'))) return;
   state.modal = null;
-  const level = campaign.find(item => item.id === saved.levelId);
-  openWorkspace(level && isUnlocked(level, progress.levels) ? level : null, saved.mode === 'home');
+  if (!openWorkspace(level || null, saved.mode === 'home')) return;
   state.history.replace(saved.circuit); state.savedId = id;
   changed(); state.notice = 'loaded'; render();
 }
@@ -752,9 +867,12 @@ async function importDesign(event) {
     if (progress !== local) return;
     const design = readDesign(data);
     if (!design || (data.version != null && data.version !== 1)) throw new Error('circuit');
-    if (!confirm(t('confirmLoad'))) return;
     const level = campaign.find(item => item.id === data.levelId);
-    openWorkspace(level && isUnlocked(level, progress.levels) ? level : null, design.mode === 'home');
+    if ((design.mode === 'home' || !level) && !canAccessFreePlay(state.user)) { promptRegistration('freePlayAccountRequired'); return; }
+    if (level && !canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
+    if (level && !isUnlocked(level, progress.levels)) { state.notice = 'levelLocked'; render(); return; }
+    if (!confirm(t('confirmLoad'))) return;
+    if (!openWorkspace(level || null, design.mode === 'home')) return;
     state.history.commit(design.circuit); state.savedId = null; changed(); state.notice = 'loaded'; render();
   } catch { state.notice = 'invalidImport'; render(); }
 }
@@ -776,6 +894,8 @@ window.addEventListener('beforeunload', saveDraft);
 window.addEventListener('pagehide', saveDraft);
 window.addEventListener('online', syncProgress);
 setLanguage(getLanguage()); render();
+window.addEventListener('hashchange', handleVerificationFragment);
+handleVerificationFragment();
 if (state.user) {
   loadPreferences();
   syncProgress();

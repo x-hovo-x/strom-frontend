@@ -11,14 +11,14 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite forwards `/api` requests to the existing backend at `http://localhost:8080`. Guests can use the bundled campaign, editor, local progress and saved designs without a backend. Sign-in, cloud synchronization and profile preferences require the backend and MongoDB.
+Open `http://localhost:5173`. Vite forwards `/api` requests to the existing backend at `http://localhost:8080`. Guests can play missions 1–5 with local progress and drafts. Mission 6 and later, the laboratory, smart-home builder and advanced experiments require a verified account. Guest work remains on the device while registering and is merged into the account after sign-in.
 
 ```sh
 cd ../backend
 ./gradlew bootRun
 ```
 
-Configure the backend's existing MongoDB connection and JWT settings as described in its configuration. Do not copy production credentials into frontend environment files. For a separately hosted API, set the public build-time `VITE_API_URL`; the default same-origin deployment needs no frontend environment variable.
+Configure MongoDB and JWT as described in the backend README. Email confirmation also needs SMTP settings and the public frontend URL; see the backend section below. Do not copy production credentials into frontend environment files. For a separately hosted API, set the public build-time `VITE_API_URL`; the default same-origin deployment needs no frontend environment variable.
 
 ## Implemented modules
 
@@ -61,6 +61,13 @@ Open a named design to update it with **Save changes**, or choose **Save a copy*
 | `POST /api/game/results` | Authenticated | Revalidate a submitted circuit/home, enforce prerequisites, record pass/fail attempts and compute stars/XP server-side |
 | `GET`, `POST /api/game/circuits` | Authenticated | List/create/update own saved designs |
 | `DELETE /api/game/circuits/{id}` | Authenticated | Delete an owned design |
+| `POST /api/auth/register` | Public | Create a pending account; accepts username, password, email, display name and language, but does not issue a session |
+| `POST /api/auth/verify` | Public | Consume a single-use, expiring email-confirmation token |
+| `POST /api/auth/verification/resend` | Public | Resend to a pending account with username/password; one-minute cooldown |
+| `POST /api/auth/email/attach` | Public | Add an email to an existing unverified account using its username/password |
+| `POST /api/auth/login` | Public | Issue a session only after email verification |
+
+`POST /api/game/validate` enforces the same guest boundary as the UI: guests may validate only missions 1–5. The backend checks verification status on each JWT-authenticated request, so old sessions from unverified accounts cannot bypass registration.
 
 Circuit saves accept optional `clientId` (1–80 letters, digits, `_` or `-`) and `mode` (`circuit` or `home`). Repeating a create with the same account and `clientId` updates the same document. For queued deletions whose create response was lost, `{id}` can also be the original `local_…` client identifier. These fields are additive; existing save payloads remain supported.
 
@@ -130,7 +137,9 @@ npm run check:backend-engine
 
 Commit the generated files under `backend/src/main/resources/game-engine` with the matching frontend content changes. Only `campaign.json`, `catalog.json` and the three guarded-update JSON snapshots are exported; no JavaScript is included. The backend Dockerfile builds using only the backend directory as its context. Gradle compares exported JSON with `../frontend/src` when the sibling frontend is available; a standalone backend checkout uses the committed snapshots. See `backend/README.md` for the exact resource inventory and backend-only build details.
 
-No production deployment or database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
+No production deployment or destructive database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
+
+Email verification adds optional user fields and a sparse unique email index; existing accounts and progress are preserved. Pending accounts receive no JWT until verification. Configure `SMTP_HOST`, `SMTP_PORT` (normally `587`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`, and `APP_PUBLIC_URL` on the backend deployment. Without SMTP configuration, registration remains pending and the UI clearly reports that delivery is unavailable; there is no development auto-verification path. Confirmation links use a URL fragment and only verify after the frontend explicitly posts the token, so mail link scanners do not consume it. See `backend/README.md` for details.
 
 ## Scientific scope and remaining work
 
@@ -142,4 +151,4 @@ The circuit solver remains steady-state DC, so capacitors and transformers remai
 
 The chapter sequence, safety/measurement lessons and core/additional/enrichment labels have been aligned to the brief; detailed curriculum review by Bavarian school type and human editorial review of all 100 missions remain follow-ups. Existing component unlocks are applied by the campaign library; the free laboratory exposes all components for experimentation. Achievements are currently derived from persisted progress rather than a separate achievement ledger. Full installable offline/PWA caching is not implemented.
 
-Automated frontend, browser, and backend checks now run locally as documented above. Responsive browser assertions cover narrow, tablet and desktop viewport widths, but do not replace hands-on touch, screen-reader, keyboard and accessibility review. No Render staging or production deployment was performed; verify deployment health and configuration before release. The existing JWT and MongoDB environment variables remain unchanged.
+Automated frontend, browser, and backend checks run locally as documented above. Responsive browser assertions cover narrow, tablet and desktop viewport widths, but do not replace hands-on touch, screen-reader, keyboard and accessibility review. No Render staging or production deployment was performed; configure the new SMTP/public-URL variables and verify delivery in staging before release.

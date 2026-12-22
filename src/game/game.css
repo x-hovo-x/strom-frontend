@@ -253,6 +253,11 @@ footer p { max-width: 720px; margin: 0; }
 .auth-tabs button { flex: 1; font-size: 12px; }
 .auth-tabs .active { background: #edf2ff; border-color: #708ad7; color: #4967cf; }
 .form-error { color: #ad4351; font-size: 12px; margin: 12px 0 0; }
+.access-notice { padding: 12px 14px; border: 1px solid #e6c46e; border-radius: 12px; background: #fff7df; color: #684f16; line-height: 1.55; }
+.verification-status-sent { padding: 10px 12px; border-radius: 10px; background: #e5f5ec; color: #246746; line-height: 1.5; }
+.text-button { color: #405d91; text-decoration: underline; text-underline-offset: 3px; }
+.modal .button-row { flex-wrap: wrap; }
+.modal .field small { display: block; margin-top: 5px; color: #6d8193; font-size: 12px; line-height: 1.45; }
 .saved-list > div { display: flex; border-bottom: 1px solid var(--border); padding: 12px 0; gap: 8px; }
 .saved-list > div > button:first-child { flex: 1; align-items: flex-start; flex-direction: column; text-align: left; }
 .saved-list small { font-weight: 400; color: var(--muted); }

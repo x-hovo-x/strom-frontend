@@ -29,6 +29,8 @@ function saveSession(authResponse) {
       userId: authResponse.userId,
       username: authResponse.username,
       displayName: authResponse.displayName,
+      email: authResponse.email,
+      emailVerified: authResponse.emailVerified === true,
     })
   );
 }
@@ -48,8 +50,9 @@ export async function request(path, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const error = new Error(data.error || `HTTP ${res.status}`);
+    const error = new Error(data.error || data.detail || data.message || `HTTP ${res.status}`);
     error.status = res.status;
+    error.code = data.code || data.error || data.detail || null;
     throw error;
   }
   return data;
@@ -64,12 +67,23 @@ export async function login(username, password) {
   return data;
 }
 
-export async function register(username, password, displayName) {
+export async function register(username, password, displayName, email, language) {
   const data = await request('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, password, displayName }),
+    body: JSON.stringify({ username, password, displayName, email, language }),
   });
-  saveSession(data);
   return data;
+}
+
+export async function verifyEmail(token) {
+  return request('/api/auth/verify', {method: 'POST', body: JSON.stringify({token})});
+}
+
+export async function resendVerification(username, password) {
+  return request('/api/auth/verification/resend', {method: 'POST', body: JSON.stringify({username, password})});
+}
+
+export async function attachVerificationEmail(username, password, email, language) {
+  return request('/api/auth/email/attach', {method: 'POST', body: JSON.stringify({username, password, email, language})});
 }
 

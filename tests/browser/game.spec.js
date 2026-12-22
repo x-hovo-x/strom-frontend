@@ -32,9 +32,111 @@ test('a failed validation request preserves the design and does not award local 
   await expect(page.locator('.level-card[data-level="2"]')).toBeDisabled();
 });
 
+test('guest free play requires a verified account and sign-in migrates the saved guest design', async ({page}) => {
+  await page.route('**/api/auth/register', route => route.fulfill({
+    status: 201,
+    contentType: 'application/json',
+    body: JSON.stringify({accepted: true, emailSent: true, verified: false}),
+  }));
+  await page.route('**/api/auth/verify', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({accepted: true, verified: true, emailSent: false}),
+  }));
+  await page.route('**/api/auth/login', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({token: 'verified-test-session', userId: 'verified-test-user', username: 'learner', displayName: 'Learner', email: 'learner@example.test', emailVerified: true}),
+  }));
+
+  await page.locator('.level-card[data-level="1"]').click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  await page.locator('[data-action="save"]').click();
+  await page.locator('#save-form input').fill('Guest circuit before signup');
+  await page.locator('#save-form button.primary').click();
+  await page.locator('.topbar button[data-nav="campaign"]').click();
+  await page.evaluate(() => {
+    const key = 'electrician_v1_guest';
+    const progress = JSON.parse(localStorage.getItem(key));
+    progress.levels = Array.from({length: 5}, (_, index) => ({levelId: index + 1, completed: true, stars: 1, xp: 10, attempts: 1, hintsUsed: 0}));
+    localStorage.setItem(key, JSON.stringify(progress));
+  });
+  await page.reload();
+  await expect(page.locator('.level-card[data-level="6"]')).toBeEnabled();
+  await page.locator('.level-card[data-level="6"]').click();
+  await expect(page.locator('.access-notice')).toContainText('Verify your email to continue with mission 6');
+  await page.locator('.modal-close').click();
+
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await expect(page.locator('.access-notice')).toContainText('A verified account is required');
+  await page.locator('#auth-form input[name="username"]').fill('learner');
+  await page.locator('#auth-form input[name="displayName"]').fill('Learner');
+  await page.locator('#auth-form input[name="email"]').fill('learner@example.test');
+  await page.locator('#auth-form input[name="password"]').fill('email-password-42');
+  await page.locator('#auth-form button.primary').click();
+  await expect(page.locator('.modal')).toContainText('The verification email was sent');
+
+  await page.goto('/#verify=0123456789abcdefghijklmnoABCDEFGHIJKLMNOP');
+  await expect(page.locator('.verification-status-sent')).toContainText('Your email is verified');
+  await page.locator('#auth-form input[name="username"]').fill('learner');
+  await page.locator('#auth-form input[name="password"]').fill('email-password-42');
+  await page.locator('#auth-form button.primary').click();
+  await expect(page.locator('.account-button')).toContainText('Learner');
+
+  const designMigrated = await page.evaluate(() => Object.keys(localStorage).some(key => {
+    try { return JSON.parse(localStorage.getItem(key))?.circuits?.some(item => item.title === 'Guest circuit before signup') || false; }
+    catch { return false; }
+  }));
+  expect(designMigrated).toBe(true);
+  const progressMigrated = await page.evaluate(() => JSON.parse(localStorage.getItem('electrician_v1_verified-test-user'))?.levels
+    ?.filter(item => item.completed && item.levelId <= 5).length || 0);
+  expect(progressMigrated).toBe(5);
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await expect(page.locator('#circuit-workspace')).toBeVisible();
+});
+
+test('existing unverified accounts are guided to attach an email and resend confirmation', async ({page}) => {
+  await page.route('**/api/auth/login', route => route.fulfill({
+    status: 403,
+    contentType: 'application/json',
+    body: JSON.stringify({status: 403, error: 'Forbidden', detail: 'EMAIL_VERIFICATION_REQUIRED'}),
+  }));
+  let attachedRequest;
+  await page.route('**/api/auth/email/attach', async route => {
+    attachedRequest = route.request().postDataJSON();
+    await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({accepted: true, emailSent: true, verified: false})});
+  });
+
+  await page.locator('.account-button').click();
+  await page.locator('#auth-form input[name="username"]').fill('older_learner');
+  await page.locator('#auth-form input[name="password"]').fill('email-password-42');
+  await page.locator('#auth-form button.primary').click();
+  await expect(page.locator('.form-error')).toContainText('This account must verify its email first');
+  await page.locator('[data-auth-tab="verification"]').click();
+  await expect(page.locator('.modal')).toContainText('For an older account without an email address');
+  await page.locator('#auth-form input[name="email"]').fill('older@example.test');
+  await page.locator('#auth-form input[name="password"]').fill('email-password-42');
+  await page.locator('#auth-form button.primary').click();
+  await expect(page.locator('.modal')).toContainText('The verification email was sent');
+  expect(attachedRequest).toMatchObject({username: 'older_learner', email: 'older@example.test'});
+});
+
 async function connect(page, from, to) {
   await page.locator(`[data-terminal="${from}"]`).click();
   await page.locator(`[data-terminal="${to}"]`).click();
+}
+
+async function signInAsVerified(page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('strom_jwt_token', 'verified-test-session');
+    localStorage.setItem('strom_user_profile', JSON.stringify({
+      userId: 'verified-test-user', username: 'learner', displayName: 'Learner', email: 'learner@example.test', emailVerified: true,
+    }));
+  });
+  await page.reload();
+  await expect(page.locator('.hero')).toBeVisible();
 }
 
 test('complete a real circuit, switch languages without losing work and restore progress', async ({ page }) => {
@@ -71,6 +173,7 @@ test('complete a real circuit, switch languages without losing work and restore 
 });
 
 test('editor drag, delete, rotate, wire removal, undo, redo, zoom and saving/loading', async ({ page }) => {
+  await signInAsVerified(page);
   await page.locator('.topbar [data-nav="laboratory"]').click();
   await page.locator('[data-add="resistor"]').click();
   await expect(page.locator('[data-component]')).toHaveCount(3);
@@ -110,6 +213,7 @@ test('editor drag, delete, rotate, wire removal, undo, redo, zoom and saving/loa
 });
 
 test('wire bend points are movable, cancel safely, undoable and saved with the circuit', async ({page}) => {
+  await signInAsVerified(page);
   await page.locator('.topbar [data-nav="laboratory"]').click();
   await connect(page, 'battery:p', 'bulb:p');
   await connect(page, 'bulb:n', 'battery:n');
@@ -151,7 +255,7 @@ test('wire bend points are movable, cancel safely, undoable and saved with the c
   await page.locator('[data-action="save"]').click();
   await page.locator('#save-form input').fill('Routed wire');
   await page.locator('#save-form button.primary').click();
-  const savedBends = await page.evaluate(id => JSON.parse(localStorage.getItem('electrician_v1_guest')).circuits
+  const savedBends = await page.evaluate(id => JSON.parse(localStorage.getItem('electrician_v1_verified-test-user'))?.circuits
     .find(design => design.title === 'Routed wire').circuit.wires.find(wire => wire.id === id)?.points?.length || 0, routedWireId);
   expect(savedBends).toBe(1);
   await page.locator('[data-route-action="reset"]').click();
@@ -184,6 +288,7 @@ test('wire bend points are movable, cancel safely, undoable and saved with the c
 });
 
 test('selecting a switch reveals an undoable control with localized open and close actions', async ({ page }) => {
+  await signInAsVerified(page);
   await page.locator('.topbar [data-nav="laboratory"]').click();
   await page.locator('[data-add="switch"]').click();
   const switchNode = page.locator('[data-component]').last();
@@ -227,6 +332,7 @@ test('selecting a switch reveals an undoable control with localized open and clo
 });
 
 test('smart home lights respond to motion and darkness with power accounting', async ({ page }) => {
+  await signInAsVerified(page);
   await page.locator('.topbar button[data-nav="home"]').click();
   const addDevice = async (type, sensorType) => {
     await page.locator('#add-device [name="type"]').selectOption(type);
@@ -294,6 +400,7 @@ test('sign-in dialog is keyboard trapped, makes the page inert, and restores foc
 for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
   test(`layouts do not overflow at ${viewport.width}px in all languages`, async ({ page }) => {
     await page.setViewportSize(viewport);
+    await signInAsVerified(page);
     for (const language of ['de', 'en', 'ru']) {
       await page.selectOption('#language', language);
       for (const screen of ['campaign', 'laboratory', 'home', 'progress']) {

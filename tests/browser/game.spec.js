@@ -134,6 +134,19 @@ async function connect(page, from, to) {
   await page.locator(`[data-terminal="${to}"]`).click();
 }
 
+async function clickWireStroke(page, wire) {
+  const point = await wire.evaluate(group => {
+    const path = group.querySelector('.wire-line');
+    const location = path.getPointAtLength(path.getTotalLength() / 2);
+    const screen = group.ownerSVGElement.createSVGPoint();
+    screen.x = location.x;
+    screen.y = location.y;
+    const client = screen.matrixTransform(group.ownerSVGElement.getScreenCTM());
+    return {x: client.x, y: client.y};
+  });
+  await page.mouse.click(point.x, point.y);
+}
+
 async function signInAsVerified(page) {
   await page.addInitScript(() => {
     localStorage.setItem('strom_jwt_token', 'verified-test-session');
@@ -266,7 +279,7 @@ test('wire bend points are movable, cancel safely, undoable and saved with the c
   await page.locator('[data-action="start"]').click();
   await expect(page.locator('.illuminated')).toHaveCount(1);
 
-  await page.locator('[data-wire]').first().click({force: true});
+  await clickWireStroke(page, page.locator('[data-wire]').first());
   const routedWireId = await page.locator('.wire-group.selected').getAttribute('data-wire');
   await expect(page.locator('.terminal.wire-endpoint-selected')).toHaveCount(2);
   await page.locator('[data-route-action="add"]').click();
@@ -331,6 +344,39 @@ test('wire bend points are movable, cancel safely, undoable and saved with the c
   await expect(page.locator('[data-bend-point]')).toHaveCount(2);
   await page.locator('[data-route-action="remove-last"]').click();
   await expect(page.locator('[data-bend-point]')).toHaveCount(1);
+});
+
+test('a same-battery terminal short stays visible over the card and can be removed', async ({page}) => {
+  await signInAsVerified(page);
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await connect(page, 'battery:p', 'bulb:p');
+  await connect(page, 'bulb:n', 'battery:n');
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+
+  await connect(page, 'battery:p', 'battery:n');
+  const shortWire = page.locator('[data-wire]').last();
+  const routing = await shortWire.evaluate(group => {
+    const svg = group.ownerSVGElement;
+    const battery = svg.querySelector('[data-component="battery"]');
+    const terminals = svg.querySelector('.terminal-layers');
+    const path = group.querySelector('.wire-line').getAttribute('d');
+    return {
+      wireDrawnAfterComponent: !!(battery.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING),
+      terminalLayerDrawnAfterWire: !!(group.compareDocumentPosition(terminals) & Node.DOCUMENT_POSITION_FOLLOWING),
+      hasVisibleDetour: (path.match(/\bL\b/g) || []).length >= 4,
+      hasContrastingOutline: !!group.querySelector('.wire-outline'),
+    };
+  });
+  expect(routing).toEqual({wireDrawnAfterComponent: true, terminalLayerDrawnAfterWire: true, hasVisibleDetour: true, hasContrastingOutline: true});
+
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.diagnostic-fault')).toBeVisible();
+  await clickWireStroke(page, shortWire);
+  await page.locator('.inspector [data-action="remove"]').click();
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
 });
 
 test('a wire endpoint can be reconnected by selecting a new terminal or dragging it', async ({page}) => {

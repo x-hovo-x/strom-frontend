@@ -169,12 +169,16 @@ footer p { max-width: 720px; margin: 0; }
 .component-reading { font-size: 12px; fill: #57758d; pointer-events: none; }
 .component-reading.component-tripped { fill: #b34040; font-weight: 750; }
 .terminal { cursor: crosshair; }
+.terminal-layers { pointer-events: none; }
+.terminal-layer { pointer-events: none; }
+.terminal-layer .terminal { pointer-events: auto; }
 .terminal circle { stroke: #748aa2; stroke-width: 2.5; fill: #fff; }
 .terminal .terminal-hit { fill: transparent; stroke: transparent; }
 .terminal:hover circle:not(.terminal-hit), .terminal.pending circle:not(.terminal-hit) { fill: #f9c95f; stroke: #be8f2d; }
 .terminal:focus-visible circle:not(.terminal-hit) { fill: #ffe4a0; stroke: #c77919; stroke-width: 4; }
 .terminal text { font-size: 11px; fill: #607387; pointer-events: none; }
-.wire-line { fill: none; stroke-width: 4; stroke-linecap: round; pointer-events: none; }
+.wire-outline { fill: none; stroke: #fff; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.wire-line { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .wire-hit { fill: none; stroke: transparent; stroke-width: 20; cursor: pointer; }
 .wire-group:hover .wire-line, .wire-group:focus .wire-line { stroke: #e26465; stroke-width: 6; }
 .wire-group.selected .wire-line { stroke: #d45458; stroke-width: 7; }

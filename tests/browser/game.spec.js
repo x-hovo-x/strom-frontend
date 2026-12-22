@@ -1,0 +1,206 @@
+import {expect, test} from '@playwright/test';
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"offline"}' }));
+  await page.addInitScript(() => localStorage.setItem('strom_lang', 'en'));
+  await page.goto('/');
+  await expect(page.locator('.hero')).toBeVisible();
+});
+
+async function connect(page, from, to) {
+  await page.locator(`[data-terminal="${from}"]`).click();
+  await page.locator(`[data-terminal="${to}"]`).click();
+}
+
+test('complete a real circuit, switch languages without losing work and restore progress', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.locator('.level-card[data-level="1"]').click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  expect(terminals).toHaveLength(4);
+  const [a, b, c, d] = terminals;
+  await connect(page, a, c);
+  await connect(page, b, d);
+  await page.selectOption('#language', 'de');
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
+  await expect(page.locator('[data-action="check"]')).toHaveText(/Lösung prüfen/);
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+  await page.locator('[data-action="pause"]').click();
+  await expect(page.locator('.energized')).toHaveCount(0);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.result-success')).toBeVisible();
+  await page.selectOption('#language', 'ru');
+  await expect(page.locator('[data-action="check"]')).toHaveText(/Проверить/);
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
+  await page.locator('[data-action="save"]').click();
+  await page.locator('#save-form input').fill('My first circuit');
+  await page.locator('#save-form button').click();
+  await page.locator('.topbar button[data-nav="campaign"]').click();
+  await expect(page.locator('.level-card[data-level="2"]')).toBeEnabled();
+  await page.reload();
+  await expect(page.locator('.level-card[data-level="2"]')).toBeEnabled();
+  await page.locator('.level-card[data-level="1"]').click();
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test('editor drag, delete, rotate, wire removal, undo, redo, zoom and saving/loading', async ({ page }) => {
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await page.locator('[data-add="resistor"]').click();
+  await expect(page.locator('[data-component]')).toHaveCount(3);
+  const resistor = page.locator('[data-component]').last();
+  await resistor.click({ position: { x: 50, y: 30 } });
+  await page.locator('[data-param="resistance"]').fill('220');
+  await page.locator('[data-param="resistance"]').dispatchEvent('change');
+  await page.locator('[data-action="rotate"]').click();
+  await expect(page.locator('.selected')).toHaveAttribute('transform', /rotate\(90\)/);
+  const before = await page.locator('.selected').getAttribute('transform');
+  const bounds = await page.locator('.selected .component-card').boundingBox();
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down(); await page.mouse.move(bounds.x + bounds.width / 2 + 60, bounds.y + bounds.height / 2 + 30, { steps: 5 }); await page.mouse.up();
+  expect(await page.locator('.selected').getAttribute('transform')).not.toBe(before);
+  await page.locator('[data-action="remove"]').click();
+  await expect(page.locator('[data-component]')).toHaveCount(2);
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator('[data-component]')).toHaveCount(3);
+  await page.locator('[data-action="redo"]').click();
+  await expect(page.locator('[data-component]')).toHaveCount(2);
+  await connect(page, 'battery:p', 'bulb:p');
+  await page.locator('[data-wire]').click({ force: true });
+  await expect(page.locator('.inspector')).toContainText('Wire');
+  await page.locator('.inspector [data-action="remove"]').click();
+  await expect(page.locator('[data-wire]')).toHaveCount(0);
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator('[data-wire]')).toHaveCount(1);
+  await page.locator('[data-zoom="in"]').click();
+  expect(await page.locator('#circuit-workspace').getAttribute('viewBox')).not.toBe('0 0 1000 620');
+  await page.locator('[data-action="save"]').click();
+  await page.locator('#save-form input').fill('Saved lab');
+  await page.locator('#save-form button').click();
+  await page.locator('[data-action="load"]').click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('[data-open-save]').click();
+  await expect(page.locator('[data-wire]')).toHaveCount(1);
+});
+
+test('selecting a switch reveals an undoable control with localized open and close actions', async ({ page }) => {
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await page.locator('[data-add="switch"]').click();
+  const switchNode = page.locator('[data-component]').last();
+  const switchId = await switchNode.getAttribute('data-component');
+
+  await page.locator('[data-component="battery"]').click();
+  await expect(page.locator('.workspace-switch-control')).toHaveCount(0);
+  await switchNode.click();
+  const workspaceControl = page.locator('.workspace-switch-control');
+  const workspaceToggle = workspaceControl.locator('[data-switch-toggle]');
+  await expect(workspaceControl).toBeVisible();
+  await expect(workspaceToggle).toHaveText('Open circuit');
+  await expect(page.locator('.inspector [data-switch-toggle]')).toHaveText('Open circuit');
+  await expect(workspaceControl.locator('[data-switch-state]')).toHaveText('Circuit closed');
+
+  await connect(page, 'battery:p', `${switchId}:p`);
+  await connect(page, `${switchId}:n`, 'bulb:p');
+  await connect(page, 'bulb:n', 'battery:n');
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+
+  await workspaceToggle.click();
+  await expect(workspaceToggle).toHaveText('Close circuit');
+  await expect(workspaceToggle).toBeFocused();
+  await expect(page.locator('.illuminated')).toHaveCount(0);
+  await page.locator('[data-action="undo"]').click();
+  await expect(workspaceToggle).toHaveText('Open circuit');
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+
+  await page.selectOption('#language', 'ru');
+  await expect(workspaceToggle).toHaveText('Разомкнуть');
+  await expect(page.locator('.inspector [data-switch-toggle]')).toHaveText('Разомкнуть');
+  await workspaceToggle.click();
+  await expect(workspaceControl.locator('[data-switch-state]')).toHaveText('Цепь разомкнута');
+  await expect(page.locator('.illuminated')).toHaveCount(0);
+  const inspectorToggle = page.locator('.inspector [data-switch-toggle]');
+  await expect(inspectorToggle).toHaveText('Замкнуть');
+  await inspectorToggle.click();
+  await expect(workspaceToggle).toHaveText('Разомкнуть');
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+});
+
+test('smart home lights respond to motion and darkness with power accounting', async ({ page }) => {
+  await page.locator('.topbar button[data-nav="home"]').click();
+  const addDevice = async (type, sensorType) => {
+    await page.locator('#add-device [name="type"]').selectOption(type);
+    if (sensorType) await page.locator('#add-device [name="sensor"]').selectOption(sensorType);
+    await page.locator('#add-device button[type="submit"]').click();
+  };
+  await addDevice('light');
+  await addDevice('sensor', 'motion');
+  await addDevice('sensor', 'dark');
+  await addDevice('controller');
+  const sensorId = async type => page.locator('#add-rule [name="sensorId"] option').evaluateAll((options, sensorType) => options.find(option => option.dataset.sensor === sensorType).value, type);
+  const controller = await page.locator('#add-rule [name="controllerId"] option').first().getAttribute('value');
+  const light = await page.locator('#add-rule [name="actuatorId"] option').first().getAttribute('value');
+  const connectDevices = async (source, target, expectedCount) => {
+    await page.locator('#add-connection [name="from"]').selectOption(source);
+    await page.locator('#add-connection [name="to"]').selectOption(target);
+    await page.locator('#add-connection button[type="submit"]').click();
+    await expect(page.locator('.signal-link')).toHaveCount(expectedCount);
+  };
+  const motionSensor = await sensorId('motion');
+  const darkSensor = await sensorId('dark');
+  await connectDevices(motionSensor, controller, 1);
+  await connectDevices(darkSensor, controller, 2);
+  await connectDevices(controller, light, 3);
+  await page.locator('#add-rule [name="sensorId"]').selectOption(motionSensor);
+  await page.locator('#add-rule [name="darkSensorId"]').selectOption(darkSensor);
+  expect(await page.locator('#add-rule').evaluate(form => [...form.elements].filter(element => !element.validity.valid)
+    .map(element => ({name: element.name, value: element.value, validationMessage: element.validationMessage})))).toEqual([]);
+  expect(await page.locator('#add-rule').evaluate(form => typeof form.onsubmit)).toBe('function');
+  await page.locator('#add-rule button[type="submit"]').click();
+  await expect(page.locator('.automation-rule-form[data-rule-id]')).toHaveCount(1);
+  await expect(page.locator('.room-lit')).toHaveCount(0);
+  await page.locator('[data-room-environment="living:motion"]').check();
+  await expect(page.locator('.room-lit')).toHaveCount(0);
+  await page.locator('[data-room-environment="living:dark"]').check();
+  await expect(page.locator('.room-lit')).toHaveCount(1);
+  await page.locator('[data-room-environment="living:motion"]').uncheck();
+  await expect(page.locator('.room-lit')).toHaveCount(0);
+  await page.selectOption('#language', 'ru');
+  await expect(page.locator('.automation-rule-form[data-rule-id]')).toContainText('Входной датчик');
+  await expect(page.locator('[data-rule-remove]')).toHaveCount(1);
+});
+
+test('sign-in dialog is keyboard trapped, makes the page inert, and restores focus', async ({ page }) => {
+  const opener = page.locator('.account-button');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(page.locator('header')).toHaveJSProperty('inert', true);
+  const close = dialog.locator('.modal-close');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.locator('#auth-form button.primary')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(page.locator('header')).toHaveJSProperty('inert', false);
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
+  test(`layouts do not overflow at ${viewport.width}px in all languages`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    for (const language of ['de', 'en', 'ru']) {
+      await page.selectOption('#language', language);
+      for (const screen of ['campaign', 'laboratory', 'home', 'progress']) {
+        await page.locator(`.topbar button[data-nav="${screen}"]`).click();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}:${screen}`).toBe(true);
+      }
+    }
+  });
+}

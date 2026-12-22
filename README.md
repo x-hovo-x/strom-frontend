@@ -1,0 +1,137 @@
+# Electrician — Build Your Smart Home
+
+Educational circuit laboratory built on the existing vanilla JavaScript/Vite frontend and Spring Boot/MongoDB backend. The campaign, circuit laboratory and smart-home builder are the single application experience.
+
+## Run locally
+
+Use a current Node.js 22 LTS installation and Java 21 for the backend.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`. Vite forwards `/api` requests to the existing backend at `http://localhost:8080`. Guests can use the bundled campaign, editor, local progress and saved designs without a backend. Sign-in, cloud synchronization and profile preferences require the backend and MongoDB.
+
+```sh
+cd ../backend
+./gradlew bootRun
+```
+
+Configure the backend's existing MongoDB connection and JWT settings as described in its configuration. Do not copy production credentials into frontend environment files. For a separately hosted API, set the public build-time `VITE_API_URL`; the default same-origin deployment needs no frontend environment variable.
+
+## Implemented modules
+
+- `src/game/app.js` and `src/game/progress-view.js`: campaign navigation, results, account integration and a progress dashboard with chapter completion, best records and recent attempts. Dialogs keep keyboard focus inside, make the background inert, and return focus when closed; chapter tabs support arrow keys, Home and End.
+- `src/game/learning-view.js`: contextual wiring/current-meter/voltage-meter guides with live circuit status; guides are dismissible and can be reopened without changing the learner's design.
+- `src/game/editor.js`: SVG component library, pointer/touch editing, actual terminal connections, movement, rotation, pan/zoom and measurements. Tap **Add** or press its button from the keyboard to place a component at the visible workspace center; on touch devices, the separate drag handle keeps the rest of the library scrollable and previews valid drops in the workspace. Press `Esc`, cancel the pointer gesture, or navigate away to cancel placement; rerenders clean up active gestures. Coordinates and component count are bounded. Wires are selected before deletion, show both localized endpoints in the inspector, and can be removed there or with Delete; keyboard focus survives editor rerenders, arrow keys move the focused component within workspace bounds, and referenced parts show consistent labels.
+- `src/game/simulation-view.js`: localized live/paused circuit totals, signed readings for the selected component, solver fault and grouped warning explanations, plus accessible links to affected components. Failed solves never display placeholder values; stopped simulations prompt the student to start.
+- `src/game/experiments-view.js` and `src/physics/experiments.js`: separate, localized RC/RL, induction, ideal transformer, motor and finite solar-storage activities with bounded controls, live readings and plots. These experiments never alter the circuit or campaign result.
+- `src/game/state.js`: bounded import validation, undo/redo history, account-isolated local persistence, drafts and deduplicated recent attempt summaries.
+- `src/game/designs.js`: shared save/import validation, explicit circuit/home modes and cloud merging that preserves pending local edits.
+- `src/game/locales.js`: centralized German, English and Russian UI translations, browser-language detection and persisted selection. Language switching preserves the active circuit and history.
+- `src/game/catalog.json`: localized component definitions, including the circuit breaker and configurable DC multimeter.
+- `src/game/campaign.json`: 100 level definitions across the requested ten-chapter sequence, with three-step localized hints, prerequisites, electrical targets, calculations and curriculum metadata.
+- `scripts/learning-hints.mjs` and `src/game/learning-hints.json`: repeatable hint authoring and the exact pre-update hint arrays used to safely update unchanged seeded lessons.
+- `src/physics/solver.js`: pure DC solver, reused by the backend for authoritative circuit validation; advanced effects remain isolated in the experiment module described above.
+- `scripts/align-campaign.mjs`: repeatable authoring migration for curriculum labels, references, revised levels 58–90 and component unlocks; it preserves level IDs and the separate smart-home missions 91–100.
+- `scripts/review-campaign.mjs`: repeatable corrections for calculation prompts, property-name leakage and safety/model wording; `src/game/content-review.json` records exact prior lesson documents so the backend updates only lessons unchanged from that snapshot.
+- `src/game/home-model.js` (re-exported by `home.js`) and `home-view-v2.js` (re-exported by `home-view.js`): seven-room smart-home construction with installed motion/light/temperature/door/window sensors, controllers, explicit signal links and device-bound automation. Room inputs are independent; doors and windows are separate. Missing paths remain visible and cannot activate devices. Older shared-environment rules are deterministically upgraded in memory when drafts or saves are loaded; stored MongoDB documents are not rewritten.
+
+Levels 1–57 offer two staged conceptual prompts before the original solution-focused hint; all previously revealed hints stay visible and the reveal button locks after the final hint. The first circuit editor session introduces terminal-to-terminal wiring, while the initial ammeter and voltmeter missions show relevant connection guidance and a live reading/status. Guides can be closed or reopened, survive language switching, and do not count as hints or modify a circuit. Home-mission feedback uses the same room-specific scenarios as completion and points out missing devices, disconnected signal paths, incorrect on/off behavior, absent room lights or ineffective energy sources.
+
+Calculation missions display a localized formula and answer unit, and accept either a decimal point or decimal comma without thousands separators. Component-level targets identify the relevant branch, while measurement-placement rules validate dedicated ammeters/voltmeters as well as configurable multimeters. The campaign review script is idempotent and can be run with `npm run review:campaign`; the backend applies its content snapshot only to exact, unchanged prior lesson documents.
+
+The client evaluates circuits immediately for interactive feedback. Every explicit **Check** records a successful or unsuccessful attempt; simulation starts, language changes and navigation do not count. Authenticated results submit the actual circuit to `/api/game/results`; stars and XP are not submitted as trusted scores. Offline checks queue individually with stable submission IDs for retry-safe synchronization. Guest attempts stay local until sign-in, when progress and queued checks are merged into the account.
+
+Each level retains its attempt count, recorded hint-use total, best successful duration, first completion time, maximum earned stars/XP and the minimum hints used on a successful run. Up to 30 recent attempt summaries are stored per level; they contain outcome, time, hints and score metadata, not circuit snapshots. Older progress records remain valid: unavailable historical attempts or incomplete hint totals are shown as unavailable rather than reconstructed. Home-mission efficiency credit requires that no individual device, signal connection or rule can be removed while still passing the same mission scenarios. The check is per-item and evaluates task scope—not real building quality or overall energy optimization; unusually large home designs receive no efficiency credit until simplified. Circuit missions retain their existing component-count efficiency check.
+
+Open a named design to update it with **Save changes**, or choose **Save a copy**. Saves and deletions queue locally when offline, and the header's sync button retries pending operations. Pending local edits take precedence over a cloud refresh. A stable client identifier prevents duplicate cloud saves when an upload succeeds but its response is lost. Guest designs are carried into each account once on this device, so signing in again does not restore deleted copies or overwrite later account edits. JSON exports include the workspace mode so house designs reopen in the house builder; previous exports remain importable.
+
+### Backend API
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/game/campaign` | Public | All level definitions |
+| `GET /api/game/campaign/{id}` | Public | One level definition |
+| `GET /api/game/components` | Public | Component catalog |
+| `GET`, `PUT /api/game/settings` | Authenticated | Language preference `{language: "de"\|"en"\|"ru"}` |
+| `GET /api/game/progress` | Authenticated | Own campaign progress |
+| `POST /api/game/results` | Authenticated | Validate the submitted circuit/home, prerequisites and calculation; record pass/fail attempts and compute stars/XP server-side |
+| `GET`, `POST /api/game/circuits` | Authenticated | List/create/update own saved designs |
+| `DELETE /api/game/circuits/{id}` | Authenticated | Delete an owned design |
+
+Circuit saves accept optional `clientId` (1–80 letters, digits, `_` or `-`) and `mode` (`circuit` or `home`). Repeating a create with the same account and `clientId` updates the same document. For queued deletions whose create response was lost, `{id}` can also be the original `local_…` client identifier. These fields are additive; existing save payloads remain supported.
+
+The Java backend runs the same JavaScript solver and validation functions through embedded GraalJS. It does not need a Node.js process in production. Validation has concurrency and execution-time limits. Saves are limited to 25 per account, 150 circuit components and 400 wires per design, with payload and structural checks. Unfinished and electrically faulty designs may be saved; saving is not level completion.
+
+New MongoDB collections are `game_levels`, `game_components`, `game_settings`, `game_progress` and `game_circuits`. `game_progress` stores lifetime aggregates, at most 30 recent summaries, and the latest 200 processed submission IDs for retry deduplication (the client's offline queue is capped at 100); recent history does not retain circuits. Missing levels/components are inserted. At startup, bundled hints and campaign review corrections are applied only when the stored lesson matches its exact prior snapshot; customized lesson content is left untouched. Other previously bundled campaign revisions retain their guarded exact-document update. The backend packages `src/game/campaign.v1.json`, `src/game/learning-hints.json` and `src/game/content-review.json` as migration snapshots; progress and saved circuits are never rewritten. This is a guarded, additive content update; no destructive migration is required.
+
+## Local integration verification
+
+Run the backend against a disposable MongoDB database with a temporary Base64 JWT secret and throwaway accounts; never reuse production credentials or data. Local API smoke checks verified public campaign/catalog delivery, authoritative circuit completion and retry deduplication, account-scoped language and saved circuits, cross-account isolation, prerequisite rejection, and unauthenticated `401` responses. Playwright also checked circuit completion, language/state persistence, editing and saving, sensor-controller-actuator construction, and horizontal overflow at 390, 768 and 1440 pixels. These local checks do not verify a real network outage/reconnect cycle, staging, or Render deployment.
+
+## Repeatable QA
+
+Run from the frontend directory:
+
+```sh
+npm test
+npm run test:browser
+npm run build
+```
+
+The frontend tests use Node's built-in test runner. Playwright starts Vite and runs the browser scenarios. Backend tests include the shared GraalJS solver and campaign engine; the Spring context test needs a reachable MongoDB. One disposable local database can be started without mounting the existing persistent compose volume:
+
+```sh
+docker run --detach --rm --name strom-qa-mongo --publish 127.0.0.1:27019:27017 mongo:7
+until docker exec strom-qa-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' | awk '$1 == 1 {ready=1} END {exit !ready}'; do sleep 1; done
+cd ../backend
+MONGODB_URI=mongodb://127.0.0.1:27019/strom_qa \
+JWT_SECRET=MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= \
+./gradlew clean test bootJar
+docker stop strom-qa-mongo
+```
+
+Build and smoke-test the production image from the parent `strom` directory, on a separate temporary network and database:
+
+```sh
+docker network create strom-qa
+docker run --detach --rm --name strom-qa-mongo --network strom-qa mongo:7
+until docker exec strom-qa-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' | awk '$1 == 1 {ready=1} END {exit !ready}'; do sleep 1; done
+docker build --tag electrician-qa --file Dockerfile .
+docker run --detach --rm --name strom-qa-app --network strom-qa --publish 127.0.0.1:8088:8080 \
+  --env MONGODB_URI=mongodb://strom-qa-mongo:27017/strom_qa \
+  --env JWT_SECRET=MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI= electrician-qa
+until curl --fail --silent http://127.0.0.1:8088/api/health; do sleep 2; done
+curl --fail http://127.0.0.1:8088/api/health
+curl --fail http://127.0.0.1:8088/api/game/campaign
+curl --fail http://127.0.0.1:8088/api/game/components
+docker stop strom-qa-app strom-qa-mongo
+docker network rm strom-qa
+```
+
+Also verify at least one authenticated save/result and account-ownership check before release. If a command fails, stop and remove only the QA containers/network created for it. Never attach these checks to the persistent `strom-mongo` volume or a production database. Render staging and production should be checked separately after reviewing their environment configuration and using a non-production database.
+
+## Build and deployment
+
+```sh
+npm run build
+npm run preview
+```
+
+Keep the existing Render Docker deployment with its build context at the parent `strom` directory. The parent `Dockerfile` embeds the Vite output in the Spring Boot JAR and includes the frontend's pure engine/content sources for server validation. Frontend and backend must be built from matching revisions in this sibling layout.
+
+No production deployment or database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
+
+## Scientific scope and remaining work
+
+The campaign sequence now follows the requested progression: first circuits; voltage/current; resistance and Ohm's law; series; parallel; combined networks and energy; low-voltage distribution and safety; semiconductors and sensors; electromagnetism and energy-generation models; smart home. Lessons are labeled as core curriculum topics, additional physics or engineering enrichment rather than claiming universal coverage across Bavarian school types. Official LehrplanPLUS and ISB references are shown in the campaign and level details.
+
+The laboratory calculates steady-state DC networks: voltage sources, resistance, series/parallel/combined circuits, measurement and power, switches, short circuits, fuses/breakers and simplified semiconductor/control models. The configurable multimeter models voltage input resistance, a current shunt, and range-overload warnings; it does not model AC modes, instrument fuses or accuracy. Circuit breakers trip immediately above their configured rating; they do not have time-current curves or persistent mechanical state. Bulbs use constant resistance; LED brightness is illustrative. Redundant ideal-wire loops have no unique wire-current distribution, so those wires do not show directional flow animation.
+
+The circuit solver remains steady-state DC, so capacitors and transformers remain open branches there. Separate experiments now teach exact first-order RC/RL charging and decay, Faraday induction for an ideal rotating coil (mechanical work is required), ideal 50 Hz transformer RMS ratios (steady DC produces no secondary voltage), a simplified linear DC motor, and solar/storage energy balance. Storage uses a configurable time scale, 90% charge/discharge efficiency and a 500 W limit; it does not model electrochemistry, aging, switching transients, magnetic saturation, real motor commutation or losses beyond those stated. These are isolated lesson models, not network components or validated level results. The smart home is a logical, fixed-load automation simulation rather than mains wiring or thermal dynamics. Sensor-to-controller-to-device links are explicit; inputs are room-specific, while the security arm switch and solar level are house-wide. Storage has a fixed reserve and discharge limit but no time-varying state of charge. All safety lessons use virtual low voltage and are not instructions for real electrical installations.
+
+The chapter sequence, safety/measurement lessons and core/additional/enrichment labels have been aligned to the brief; detailed curriculum review by Bavarian school type and human editorial review of all 100 missions remain follow-ups. Existing component unlocks are applied by the campaign library; the free laboratory exposes all components for experimentation. Achievements are currently derived from persisted progress rather than a separate achievement ledger. Full installable offline/PWA caching is not implemented.
+
+Automated frontend, browser, and backend checks now run locally as documented above. Responsive browser assertions cover narrow, tablet and desktop viewport widths, but do not replace hands-on touch, screen-reader, keyboard and accessibility review. No Render staging or production deployment was performed; verify deployment health and configuration before release. The existing JWT and MongoDB environment variables remain unchanged.

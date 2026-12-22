@@ -1,10 +1,9 @@
 {
-  "name": "Юный Электрик: Мастер Щитка",
-  "short_name": "Юный Электрик",
+  "name": "Elektriker — Baue dein Smart Home",
+  "short_name": "Elektriker",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "landscape",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a"
+  "background_color": "#f5f7fa",
+  "theme_color": "#4967cf"
 }
 

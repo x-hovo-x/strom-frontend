@@ -1,11 +1,11 @@
 import './game.css';
 import {getStoredUser, getToken, login, logout, register, request} from '../api.js';
 import {solveCircuit} from '../physics/solver.js';
-import {CHAPTERS, CURRICULUM_REFERENCES, isUnlocked, LEVELS, scoreLevel, validateLevel} from './campaign.js';
+import {CHAPTERS, CURRICULUM_REFERENCES, isUnlocked, LEVELS} from './campaign.js';
 import {componentByType, COMPONENTS, createComponent} from './catalog.js';
 import {designMode, designPayload, mergeDesigns, readDesign} from './designs.js';
 import {bindEditor, disposeEditorInteractions, inspectorHtml, libraryHtml, workspaceHtml} from './editor.js';
-import {createHome, upgradeHome, validateHomeMission} from './home.js';
+import {createHome, upgradeHome} from './home.js';
 import {bindHome, homeHtml} from './home-view.js';
 import {bindExperiments, disposeExperiments, experimentsHtml} from './experiments-view.js';
 import {createExperiment, EXPERIMENTS, setExperimentRunning} from '../physics/experiments.js';
@@ -14,18 +14,18 @@ import {escapeHtml as e, getLanguage, LANGUAGES, localized, number, parseLocaliz
 import {progressViewHtml} from './progress-view.js';
 import {simulationViewHtml} from './simulation-view.js';
 import {
-    accountKey,
-    clone,
-    createHistory,
-    loadProgress,
-    mergeProgressEntry,
-    progressSummary,
-    readStorage,
-    reconcileProgressSnapshot,
-    recordAttempt,
-    validCircuit,
-    validHome,
-    writeStorage
+  accountKey,
+  clone,
+  createHistory,
+  loadProgress,
+  mergeProgressEntry,
+  progressSummary,
+  readStorage,
+  reconcileProgressSnapshot,
+  recordAttempt,
+  validCircuit,
+  validHome,
+  writeStorage
 } from './state.js';
 
 const root = document.querySelector('#app');
@@ -47,6 +47,7 @@ let syncing = null;
 let syncAgain = false;
 let languageRevision = 0;
 let designRevision = 0;
+let validationRevision = 0;
 const pendingChanges = () => progress.pending.length + progress.deletedCircuits.length
   + progress.circuits.filter(item => item.dirty || item.id.startsWith('local_')).length + Number(!!progress.languagePending);
 const syncLabel = () => syncing === progress ? 'syncing' : pendingChanges() ? 'syncPending' : state.online ? 'synced' : 'offline';
@@ -196,6 +197,7 @@ function returnFromExperiments() {
 }
 
 function changed() {
+  validationRevision++;
   state.completion = null;
   if (state.simulation === 'running') state.result = solveCircuit(state.history.value);
   else { state.result = null; state.simulation = 'stopped'; }
@@ -493,21 +495,45 @@ async function action(name) {
 async function checkSolution() {
   const level = state.level;
   if (!level) return;
-  const result = solveCircuit(state.history.value);
-  const validation = isHome() ? validateHomeMission(level, state.history.value.home) : validateLevel(level, state.history.value, result);
+  const circuit = clone(state.history.value);
+  const circuitSnapshot = JSON.stringify(circuit);
+  const revision = ++validationRevision;
+  const startedAt = state.startedAt;
+  const userId = state.user?.userId || null;
+  const answerSnapshot = state.answer;
+  const result = solveCircuit(circuit);
+  state.result = result;
+  state.simulation = 'running';
+  state.completion = null;
+  render();
   const calculationAnswer = parseLocalizedNumber(state.answer);
+  let validation;
+  try {
+    validation = await request('/api/game/validate', {
+      method: 'POST',
+      body: JSON.stringify({levelId: level.id, circuit, home: isHome() ? circuit.home : null, hintsUsed: state.hintsUsed, calculationAnswer}),
+    });
+  } catch (error) {
+    if (revision !== validationRevision || state.level?.id !== level.id || state.startedAt !== startedAt
+      || JSON.stringify(state.history.value) !== circuitSnapshot || state.answer !== answerSnapshot || (state.user?.userId || null) !== userId) return;
+    state.notice = error.status === 401 ? 'sessionExpired' : 'validationUnavailable';
+    state.completion = {complete: false, failures: [{code: error.status === 400 ? 'serverRejected' : 'validationUnavailable'}]};
+    render();
+    return;
+  }
+  if (revision !== validationRevision || state.screen !== 'editor' || state.level?.id !== level.id || state.startedAt !== startedAt
+    || JSON.stringify(state.history.value) !== circuitSnapshot || state.answer !== answerSnapshot || (state.user?.userId || null) !== userId) return;
   const calculationCorrect = !level.calculation || (calculationAnswer !== null
     && Math.abs(calculationAnswer - level.calculation.answer) <= level.calculation.tolerance);
-  state.result = result; state.simulation = 'running';
-  const completed = validation.complete && calculationCorrect;
-  const score = completed ? scoreLevel(level, state.history.value, {hintsUsed: state.hintsUsed, calculationCorrect, home: state.history.value.home}) : null;
+  state.result = validation.simulation || result;
+  const completed = validation.complete === true;
+  const score = completed ? validation.score : null;
   const timeSec = Math.max(1, Math.round((Date.now() - state.startedAt) / 1000));
   const submissionId = crypto.randomUUID();
-  const failures = [...validation.failures];
-  if (!calculationCorrect) failures.push({code: 'calculationWrong'});
+  const failures = Array.isArray(validation.failures) ? validation.failures : [];
   Object.assign(progress, recordAttempt(progress, level, {submissionId, completed, score, failures, timeSec, hintsUsed: state.hintsUsed}));
   const localAttempt = progress.levels.find(item => item.levelId === level.id)?.recentAttempts.find(item => item.submissionId === submissionId);
-  const submission = {submissionId, levelId: level.id, circuit: clone(state.history.value), home: isHome() ? clone(state.history.value.home) : null, hintsUsed: state.hintsUsed, timeSec, calculationAnswer, localAttempt: clone(localAttempt)};
+  const submission = {submissionId, levelId: level.id, circuit, home: isHome() ? clone(circuit.home) : null, hintsUsed: state.hintsUsed, timeSec, calculationAnswer, localAttempt: clone(localAttempt)};
   progress.pending = [...progress.pending, submission].slice(-100);
   state.completion = {submissionId, complete: completed, calculationWrong: !calculationCorrect, failures, ...(score || {})};
   persist(); render(); await syncProgress();

@@ -316,6 +316,7 @@ const text = {
   emptyProgress: ['Dein Abenteuer beginnt mit einem einzigen Stromkreis.', 'Your adventure begins with a single circuit.', 'Твоё приключение начинается с одной цепи.'],
   loading: ['Wird geladen …', 'Loading…', 'Загрузка…'],
   error: ['Das hat nicht geklappt. Prüfe deine Verbindung und versuche es erneut.', 'That did not work. Check your connection and try again.', 'Не получилось. Проверь соединение и попробуй снова.'],
+  validationUnavailable: ['Die Prüfung durch den Server ist gerade nicht verfügbar. Dein Entwurf bleibt erhalten; bitte versuche es erneut.', 'Server validation is currently unavailable. Your design is preserved; please try again.', 'Проверка на сервере сейчас недоступна. Проект сохранён; попробуй ещё раз.'],
   authError: ['Anmeldung fehlgeschlagen. Prüfe deine Angaben. Beim ersten Aufruf kann der Server etwas Zeit brauchen.', 'Sign-in failed. Check your details. The server may take a little time to wake up on the first visit.', 'Не удалось войти. Проверь данные. При первом обращении серверу может понадобиться время для запуска.'],
   storageError: ['Der Gerätespeicher ist voll oder gesperrt. Dein Entwurf bleibt geöffnet; exportiere ihn zur Sicherheit.', 'Device storage is full or blocked. Your design is still open; export it for safekeeping.', 'Память устройства заполнена или недоступна. Проект остаётся открыт; экспортируй его для сохранности.'],
   export: ['JSON exportieren', 'Export JSON', 'Экспорт JSON'],

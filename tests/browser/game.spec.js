@@ -2,9 +2,34 @@ import {expect, test} from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"offline"}' }));
+  await page.route('**/api/game/validate', route => {
+    const request = route.request().postDataJSON();
+    const complete = request.levelId === 1 && request.circuit.wires.length === 2;
+    return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({
+      invalid: false,
+      complete,
+      failures: complete ? [] : [{code: 'powered', params: {type: 'bulb'}}],
+      score: complete ? {stars: 3, xp: 30, efficient: true, efficiency: {efficient: true, extraComponents: 0}} : null,
+      simulation: {ok: true, fault: null, warnings: [], components: {}, nodes: {}, sourceCurrent: 0.09, totalPower: 0.81, equivalentResistance: 100},
+    })});
+  });
   await page.addInitScript(() => localStorage.setItem('strom_lang', 'en'));
   await page.goto('/');
   await expect(page.locator('.hero')).toBeVisible();
+});
+
+test('a failed validation request preserves the design and does not award local completion', async ({page}) => {
+  await page.unroute('**/api/game/validate');
+  await page.locator('.level-card[data-level="1"]').click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.notice')).toContainText('Server validation is currently unavailable');
+  await expect(page.locator('.result-success')).toHaveCount(0);
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
+  await page.locator('.topbar button[data-nav="campaign"]').click();
+  await expect(page.locator('.level-card[data-level="2"]')).toBeDisabled();
 });
 
 async function connect(page, from, to) {

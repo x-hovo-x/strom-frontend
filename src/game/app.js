@@ -2,6 +2,7 @@ import './game.css';
 import {attachVerificationEmail, getStoredUser, getToken, login, logout, register, request, resendVerification, verifyEmail} from '../api.js';
 import {solveCircuit} from '../physics/solver.js';
 import {canAccessFreePlay, canAccessMission} from './access.js';
+import {accountMenuHtml, bindAccountMenu, disposeAccountMenu} from './account-menu.js';
 import {CHAPTERS, CURRICULUM_REFERENCES, isUnlocked, LEVELS} from './campaign.js';
 import {loadCampaignContent} from './content.js';
 import {componentByType, COMPONENTS, createComponent} from './catalog.js';
@@ -257,7 +258,7 @@ function reconcileEditorState() {
 
 function headerHtml() {
   const summary = progressSummary(progress);
-  return `<header class="topbar"><a class="brand" href="#" data-nav="campaign"><span class="brand-mark">ϟ</span><span>${t('brand')}<small>${t('tagline')}</small></span></a><nav aria-label="${t('campaign')}">${[['campaign', '◈'], ['laboratory', '⚗'], ['home', '⌂'], ['experiments', '⚙'], ['progress', '☆']].map(([key, icon]) => `<button data-nav="${key}" class="nav-link ${(state.screen === key || (key === 'laboratory' && state.screen === 'editor' && !state.level)) ? 'active' : ''}"><span>${icon}</span>${t(key)}</button>`).join('')}</nav><div class="header-tools"><span class="star-counter">★ ${summary.stars}</span>${state.user ? `<button class="icon-button sync-button" data-action="sync" ${syncing === progress ? 'disabled' : ''} title="${t(syncLabel())}" aria-label="${t('syncNow')}">↻${pendingChanges() ? `<small>${pendingChanges()}</small>` : ''}</button>` : ''}${state.user?.roles?.includes('ADMIN') ? `<a class="header-admin-link" href="/admin">${t('adminTitle')}</a>` : ''}<label class="language-label"><span class="sr-only">${t('language')}</span><select id="language">${LANGUAGES.map(language => `<option value="${language.code}" ${getLanguage() === language.code ? 'selected' : ''}>${language.label}</option>`).join('')}</select></label><button class="account-button" data-action="${state.user ? 'logout' : 'auth'}" title="${t(state.user ? 'signOut' : 'signIn')}">${state.user ? e(state.user.displayName || state.user.username) : t('signIn')}</button></div></header>`;
+  return `<header class="topbar"><a class="brand" href="#" data-nav="campaign"><span class="brand-mark">ϟ</span><span>${t('brand')}<small>${t('tagline')}</small></span></a><nav aria-label="${t('campaign')}">${[['campaign', '◈'], ['laboratory', '⚗'], ['home', '⌂'], ['experiments', '⚙'], ['progress', '☆']].map(([key, icon]) => `<button data-nav="${key}" class="nav-link ${(state.screen === key || (key === 'laboratory' && state.screen === 'editor' && !state.level)) ? 'active' : ''}"><span>${icon}</span>${t(key)}</button>`).join('')}</nav><div class="header-tools"><span class="star-counter">★ ${summary.stars}</span>${state.user ? `<button class="icon-button sync-button" data-action="sync" ${syncing === progress ? 'disabled' : ''} title="${t(syncLabel())}" aria-label="${t('syncNow')}">↻${pendingChanges() ? `<small>${pendingChanges()}</small>` : ''}</button>` : ''}${state.user?.roles?.includes('ADMIN') ? `<a class="header-admin-link" href="/admin">${t('adminTitle')}</a>` : ''}<label class="language-label"><span class="sr-only">${t('language')}</span><select id="language">${LANGUAGES.map(language => `<option value="${language.code}" ${getLanguage() === language.code ? 'selected' : ''}>${language.label}</option>`).join('')}</select></label>${accountMenuHtml(state.user)}</div></header>`;
 }
 
 function heroArt() {
@@ -362,6 +363,7 @@ function render() {
   const preserveHomePanels = root.querySelector('.room-environment') !== null;
   const openHomeRooms = [...root.querySelectorAll('.room-environment[open]')].map(item => item.dataset.homeRoom);
   const formState = [...root.querySelectorAll('form[data-preserve-form], #save-form, #auth-form')].map(form => ({ key: form.dataset.formKey || form.id, values: [...form.elements].filter(input => input.name).map(input => ({ name: input.name, value: input.type === 'checkbox' ? input.checked : input.value, selection: typeof input.selectionStart === 'number' ? {start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection} : null })) }));
+  disposeAccountMenu();
   disposeEditorInteractions(root);
   disposeExperiments(root);
   root.innerHTML = `${headerHtml()}<main>${state.notice ? `<div class="notice" role="status"><span>${t(state.notice)}</span>${state.notice === 'sessionExpired' ? `<button data-action="auth">${t('signIn')}</button>` : ''}<button data-action="dismiss" aria-label="${t('close')}">×</button></div>` : ''}${state.screen === 'campaign' ? campaignHtml() : state.screen === 'progress' ? progressHtml() : state.screen === 'experiments' ? experimentsHtml(state) : workspacePageHtml()}</main><footer><div class="footer-brand">ϟ ${t('brand')} <span>· ${t('tagline')}</span></div><p>${t('safety')}</p></footer>${modalHtml()}`;
@@ -371,6 +373,7 @@ function render() {
     if (state.modal) element.setAttribute('aria-hidden', 'true');
     else element.removeAttribute('aria-hidden');
   }
+  bindAccountMenu(root, () => action('logout'));
   if (preserveHomePanels) root.querySelectorAll('.room-environment').forEach(item => { item.open = openHomeRooms.includes(item.dataset.homeRoom); });
   const backdrop = root.querySelector('.modal-backdrop');
   if (backdrop) backdrop.onclick = event => { if (event.target === backdrop) action('close'); };

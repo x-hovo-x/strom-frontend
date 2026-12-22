@@ -39,6 +39,18 @@ h2 { font-size: 22px; }
 .star-counter { font-size: 14px; font-weight: 750; color: #a16e15; white-space: nowrap; }
 .language-label select { width: 140px; min-height: 38px; font-size: 12px; background: #fafbfd; border-color: #e7ebf2; }
 .account-button { background: #f2f5f8; border-color: transparent; font-size: 12px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.account-menu { position: relative; flex-shrink: 0; }
+.account-menu-trigger { display: inline-flex; align-items: center; gap: 9px; max-width: min(220px, 38vw); }
+.account-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-menu-chevron { flex: 0 0 auto; color: #64788a; font-size: 15px; line-height: 1; transition: transform .16s ease; }
+.account-menu-trigger[aria-expanded="true"] .account-menu-chevron { transform: rotate(180deg); }
+.account-dropdown { position: absolute; z-index: 1000; top: calc(100% + 8px); right: 0; display: grid; gap: 8px; width: min(250px, calc(100vw - 24px)); padding: 10px; border: 1px solid #dfe6ed; border-radius: 12px; background: #fff; box-shadow: 0 12px 32px #263e5a24; }
+.account-dropdown-identity { display: grid; gap: 3px; min-width: 0; padding: 5px 8px 9px; border-bottom: 1px solid #edf0f4; }
+.account-dropdown-identity strong, .account-dropdown-email { overflow-wrap: anywhere; }
+.account-dropdown-identity strong { color: #34495c; font-size: 12px; }
+.account-dropdown-email { color: #718397; font-size: 10px; }
+.account-dropdown-logout { justify-content: flex-start; min-height: 42px; border-color: transparent; color: #a53d4a; background: #fff7f6; font-size: 12px; }
+.account-dropdown-logout:hover { border-color: #f0d7d4; color: #8e2f3c; background: #ffefed; }
 main { max-width: 1500px; margin: 0 auto; padding: 32px clamp(18px, 4vw, 65px) 48px; }
 .hero { border: 1px solid #e0e8ed; border-radius: 24px; min-height: 350px; background: linear-gradient(115deg, #f1f8f6, #f0f3fc); display: grid; grid-template-columns: 1.1fr 1fr; overflow: hidden; margin-bottom: 38px; position: relative; }
 .hero-copy { padding: 42px 0 35px 40px; position: relative; z-index: 1; }

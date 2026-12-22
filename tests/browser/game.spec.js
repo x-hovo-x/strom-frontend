@@ -145,6 +145,46 @@ async function signInAsVerified(page) {
   await expect(page.locator('.hero')).toBeVisible();
 }
 
+test('account dropdown keeps the session until explicit logout and retains the local draft', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await signInAsVerified(page);
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await page.locator('[data-add="resistor"]').click();
+
+  const trigger = page.locator('[data-account-menu-trigger]');
+  await expect(trigger).toContainText('Learner');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#account-menu-panel')).toBeVisible();
+  const dropdown = await page.locator('#account-menu-panel').boundingBox();
+  expect(dropdown.x).toBeGreaterThanOrEqual(0);
+  expect(dropdown.x + dropdown.width).toBeLessThanOrEqual(390);
+  await expect(page.locator('#account-menu-panel [data-account-menu-logout]')).toHaveText('Sign out');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('strom_jwt_token'))).toBe('verified-test-session');
+  await expect(page.locator('[data-component]')).toHaveCount(3);
+
+  await page.selectOption('#language', 'ru');
+  await expect(page.locator('#account-menu-panel')).toBeVisible();
+  await expect(page.locator('#account-menu-panel [data-account-menu-logout]')).toHaveText('Выйти');
+  await trigger.focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#account-menu-panel')).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('strom_jwt_token'))).toBe('verified-test-session');
+
+  await trigger.click();
+  await page.locator('.brand').click();
+  await expect(page.locator('#account-menu-panel')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('strom_jwt_token'))).toBe('verified-test-session');
+
+  await page.locator('[data-account-menu-trigger]').click();
+  await page.locator('[data-account-menu-logout]').click();
+  await expect(page.locator('.account-button')).toHaveText('Войти');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('strom_jwt_token'))).toBeNull();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('electrician_v1_verified-test-user'))?.drafts?.lab?.circuit?.components?.length)).toBe(3);
+});
+
 test('complete a real circuit, switch languages without losing work and restore progress', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

@@ -9,6 +9,8 @@ const text = {
   signIn: ['Anmelden', 'Sign in', 'Войти'],
   register: ['Konto erstellen', 'Create account', 'Создать аккаунт'],
   signOut: ['Abmelden', 'Sign out', 'Выйти'],
+  accountMenu: ['Kontomenü für {name}', 'Account menu for {name}', 'Меню аккаунта: {name}'],
+  accountOptions: ['Kontooptionen', 'Account options', 'Настройки аккаунта'],
   username: ['Benutzername', 'Username', 'Имя пользователя'],
   displayName: ['Spielername', 'Player name', 'Имя в игре'],
   password: ['Passwort', 'Password', 'Пароль'],

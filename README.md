@@ -120,7 +120,14 @@ npm run build
 npm run preview
 ```
 
-Keep the existing Render Docker deployment with its build context at the parent `strom` directory. The parent `Dockerfile` embeds the Vite output in the Spring Boot JAR and includes the frontend's pure engine/content sources for server validation. Frontend and backend must be built from matching revisions in this sibling layout.
+The parent `Dockerfile` supports the combined deployment from the `strom` directory: it embeds the Vite output and checks that the backend's committed engine snapshot matches the frontend sources. For a backend-only deployment (for example, Render with `backend` as its root directory), export the shared validation resources whenever their frontend source changes:
+
+```sh
+npm run sync:backend-engine
+npm run check:backend-engine
+```
+
+Commit the generated files under `backend/src/main/resources/game-engine` with the matching frontend changes. Then the backend Dockerfile can build using only the backend directory as its context. Gradle checks the exported files at build time and compares them with `../frontend/src` when the sibling frontend is available; a standalone backend checkout uses the committed snapshot. See `backend/README.md` for backend-only build and Render configuration details.
 
 No production deployment or database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
 

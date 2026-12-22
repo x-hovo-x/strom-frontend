@@ -18,7 +18,7 @@ cd ../backend
 ./gradlew bootRun
 ```
 
-Configure MongoDB and JWT as described in the backend README. Email confirmation also needs SMTP settings and the public frontend URL; see the backend section below. Do not copy production credentials into frontend environment files. For a separately hosted API, set the public build-time `VITE_API_URL`; the default same-origin deployment needs no frontend environment variable.
+Configure MongoDB and JWT as described in the backend README. Email confirmation also needs Resend's HTTPS API key, a verified sender address, and the public frontend URL; see the backend README for the backend-only environment variables. Do not copy production credentials into frontend environment files. For a separately hosted API, set the public build-time `VITE_API_URL`; the default same-origin deployment needs no frontend environment variable.
 
 ## Implemented modules
 
@@ -139,7 +139,7 @@ Commit the generated files under `backend/src/main/resources/game-engine` with t
 
 No production deployment or destructive database migration is performed by running the frontend build. The retired workshop routes are no longer served. Existing `level_progress`, `sandbox_boards` and `legacy_levels` MongoDB collections are left untouched and are not used by the current application; campaign data, progress and saved circuits use the separate `game_*` collections. Never overwrite production environment variables or delete existing data to install the campaign.
 
-Email verification adds optional user fields and a sparse unique email index; existing accounts and progress are preserved. Pending accounts receive no JWT until verification. Configure `SMTP_HOST`, `SMTP_PORT` (normally `587`), `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`, and `APP_PUBLIC_URL` on the backend deployment. Without SMTP configuration, registration remains pending and the UI clearly reports that delivery is unavailable; there is no development auto-verification path. Confirmation links use a URL fragment and only verify after the frontend explicitly posts the token, so mail link scanners do not consume it. See `backend/README.md` for details.
+Email verification adds optional user fields and a sparse unique email index; existing accounts and progress are preserved. Pending accounts receive no JWT until verification. Configure `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_PUBLIC_URL` on the backend deployment only. Without Resend configuration, registration remains pending and the UI clearly reports that delivery is unavailable; there is no development auto-verification path. Confirmation links use a URL fragment and only verify after the frontend explicitly posts the token, so mail link scanners do not consume it. See `backend/README.md` for setup details.
 
 ## Scientific scope and remaining work
 
@@ -151,4 +151,4 @@ The circuit solver remains steady-state DC, so capacitors and transformers remai
 
 The chapter sequence, safety/measurement lessons and core/additional/enrichment labels have been aligned to the brief; detailed curriculum review by Bavarian school type and human editorial review of all 100 missions remain follow-ups. Existing component unlocks are applied by the campaign library; the free laboratory exposes all components for experimentation. Achievements are currently derived from persisted progress rather than a separate achievement ledger. Full installable offline/PWA caching is not implemented.
 
-Automated frontend, browser, and backend checks run locally as documented above. Responsive browser assertions cover narrow, tablet and desktop viewport widths, but do not replace hands-on touch, screen-reader, keyboard and accessibility review. No Render staging or production deployment was performed; configure the new SMTP/public-URL variables and verify delivery in staging before release.
+Automated frontend, browser, and backend checks run locally as documented above. Responsive browser assertions cover narrow, tablet and desktop viewport widths, but do not replace hands-on touch, screen-reader, keyboard and accessibility review. No Render staging or production deployment was performed; configure the Resend API key, verified sender, and public URL in staging and verify delivery before release.

@@ -440,7 +440,7 @@ function render() {
   const file = root.querySelector('#import-file');
   if (file) file.onchange = importDesign;
   if (['editor', 'home'].includes(state.screen)) {
-    if (isHome()) bindHome(root, mutate);
+    if (isHome()) bindHome(root, mutate, state.history.value.home);
     else bindEditor(root, state, { mutate, render, changed });
   }
   if (state.screen === 'experiments') bindExperiments(root, state, { render });

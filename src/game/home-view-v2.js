@@ -141,7 +141,10 @@ export function homeHtml(homeInput) {
   </div><p class="model-note">ⓘ ${t('homeModel')}</p>`;
 }
 
-export function bindHome(root, mutate) {
+export function bindHome(root, mutate, homeInput) {
+  const home = upgradeHome(homeInput);
+  const controllers = home.devices.filter(device => device.type === 'controller');
+  const actuators = home.devices.filter(device => ['light', 'heater', 'alarm', 'blinds'].includes(device.type));
   const bindThreshold = form => {
     const sensor = form.elements.namedItem('sensorId');
     const fields = form.querySelector('[data-threshold-fields]');

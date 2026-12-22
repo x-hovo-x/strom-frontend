@@ -417,6 +417,7 @@ test('regular users cannot access the admin editor', async ({page}) => {
 
 test('administrator edits and publishes a revisioned campaign from /admin', async ({page}) => {
   let publishedRequest;
+  let previewRequest;
   await page.route('**/api/auth/me', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -429,17 +430,89 @@ test('administrator edits and publishes a revisioned campaign from /admin', asyn
     publishedRequest = route.request().postDataJSON();
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({revision: 4, content: publishedRequest.content})});
   });
+  await page.route('**/api/admin/campaign/preview', route => {
+    previewRequest = route.request().postDataJSON();
+    return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({invalid: false, complete: false, failures: [], simulation: null})});
+  });
   await page.goto('/admin');
-  await expect(page.locator('#admin-campaign-json')).toBeVisible();
-  await expect(page.locator('#admin-campaign-json')).toBeEnabled();
-  await page.locator('#admin-content-item').selectOption('chapter:1');
-  await page.locator('[data-structured-field="title"][data-language="en"]').fill('First steps in current');
+  await expect(page.locator('.admin-level-button').first()).toBeVisible();
+  await page.locator('[data-select-item="chapter:1"]').click();
+  await page.locator('[data-admin-language="en"]').click();
+  await page.locator('[data-admin-field="title"][data-language="en"]').fill('First steps in current');
+  await expect(page.locator('#admin-selected-name')).toContainText('First steps in current');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('edubasic_admin_draft_v1:admin')).content.chapters[0].title.en)).toBe('First steps in current');
+  await page.locator('#admin-advanced summary').click();
   await expect(page.locator('#admin-campaign-json')).toHaveValue(/First steps in current/);
-  page.once('dialog', dialog => dialog.accept());
+  await page.reload();
+  await page.locator('[data-select-item="chapter:1"]').click();
+  await expect(page.locator('[data-admin-field="title"][data-language="en"]')).toHaveValue('First steps in current');
+
+  await page.locator('[data-select-item="level:1"]').click();
+  await page.locator('[data-admin-tab="circuit"]').click();
+  await expect(page.locator('#circuit-workspace')).toBeVisible();
+  await page.locator('[data-admin-tab="objectives"]').click();
+  const initialRuleCount = await page.locator('[data-rule-kind]').count();
+  await page.locator('#admin-new-rule-kind').selectOption('componentCount');
+  await page.locator('[data-admin-action="add-rule"]').click();
+  await expect(page.locator('[data-rule-kind]')).toHaveCount(initialRuleCount + 1);
+  await page.locator('[data-rule-remove]').last().click();
+  await expect(page.locator('[data-rule-kind]')).toHaveCount(initialRuleCount);
+  await page.getByRole('tab', {name: 'Preview'}).click();
+  await page.locator('[data-admin="preview-run"]').click();
+  await expect(page.locator('.admin-preview-result')).toContainText('does not pass all conditions');
+  expect(previewRequest.levelId).toBe(1);
+  expect(previewRequest.content.chapters[0].title.en).toBe('First steps in current');
+  expect(previewRequest.circuit.components.length).toBeGreaterThan(0);
+
   await page.locator('[data-admin="publish"]').click();
+  await expect(page.locator('#admin-publish-dialog')).toBeVisible();
+  await expect(page.locator('#admin-publish-dialog')).toContainText('1 chapters and 0 missions');
+  await page.locator('[data-admin="publish-confirm"]').click();
   await expect(page.locator('.admin-message')).toContainText('Campaign published');
   expect(publishedRequest.expectedRevision).toBe(3);
   expect(publishedRequest.content.chapters[0].title.en).toBe('First steps in current');
+
+  await page.locator('#admin-search').fill('91');
+  await page.locator('[data-select-item="level:91"]').click();
+  await page.locator('[data-admin-tab="circuit"]').click();
+  await expect(page.locator('.home-layout')).toBeVisible();
+  await expect(page.locator('#add-device')).toBeVisible();
+});
+
+test('a concurrent publication preserves a stale draft and blocks an overwrite', async ({page}) => {
+  let campaignReads = 0;
+  const latestCampaign = structuredClone(campaignFixture);
+  latestCampaign.chapters[0].title.en = 'Current server version';
+  await page.route('**/api/auth/me', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({userId: 'conflict-admin', username: 'admin', roles: ['USER', 'ADMIN']}),
+  }));
+  await page.route('**/api/admin/campaign', route => {
+    if (route.request().method() === 'GET') {
+      campaignReads++;
+      const current = campaignReads >= 2;
+      return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({revision: current ? 4 : 3, content: current ? latestCampaign : campaignFixture})});
+    }
+    return route.fulfill({status: 409, contentType: 'application/json', body: JSON.stringify({error: 'CAMPAIGN_REVISION_CONFLICT'})});
+  });
+  await page.goto('/admin');
+  await page.locator('[data-select-item="chapter:1"]').click();
+  await page.locator('[data-admin-language="en"]').click();
+  await page.locator('[data-admin-field="title"][data-language="en"]').fill('My unpublished version');
+  await page.locator('[data-admin="publish"]').click();
+  await page.locator('[data-admin="publish-confirm"]').click();
+  await expect(page.locator('.admin-message')).toContainText('Another admin session published first');
+  await expect(page.locator('.admin-conflict')).toContainText('revision 3');
+  await expect(page.locator('.admin-conflict')).toContainText('revision 4');
+  await expect(page.locator('.admin-main-header [data-admin="publish"]')).toBeDisabled();
+
+  await page.reload();
+  await page.locator('[data-select-item="chapter:1"]').click();
+  await expect(page.locator('[data-admin-field="title"][data-language="en"]')).toHaveValue('Current server version');
+  await expect(page.locator('.admin-conflict')).toContainText('revision 3');
+  await expect(page.locator('.admin-conflict')).toContainText('revision 4');
+  await expect(page.locator('.admin-main-header [data-admin="publish"]')).toBeDisabled();
 });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {

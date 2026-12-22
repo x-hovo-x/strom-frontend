@@ -80,6 +80,13 @@ test('local user data is isolated by authenticated user ID', () => {
 test('import validation checks real terminal names, unique identities and finite properties', () => {
   const circuit = { components: [createComponent('battery', 'b', 100, 100), createComponent('bulb', 'l', 300, 100)], wires: [{ id: 'w', from: 'b:p', to: 'l:p' }] };
   assert.equal(validCircuit(circuit, COMPONENTS), true);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: [{x: 150, y: 80}]}]}, COMPONENTS), true);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: Array.from({length: 32}, (_, index) => ({x: index, y: -index}))}]}, COMPONENTS), true);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: Array.from({length: 33}, () => ({x: 0, y: 0}))}]}, COMPONENTS), false);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: [{x: 9001, y: 0}]}]}, COMPONENTS), false);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: [{x: Infinity, y: 0}]}]}, COMPONENTS), false);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: null}]}, COMPONENTS), true);
+  assert.equal(validCircuit({...circuit, wires: [{...circuit.wires[0], points: 'invalid'}]}, COMPONENTS), false);
   assert.equal(validCircuit({ ...circuit, wires: [{ id: 'w', from: 'b:p', to: 'l:invalid' }] }, COMPONENTS), false);
   assert.equal(validCircuit({ ...circuit, components: [...circuit.components, circuit.components[0]] }, COMPONENTS), false);
   assert.equal(validCircuit({ ...circuit, wires: [...circuit.wires, ...circuit.wires] }, COMPONENTS), false);

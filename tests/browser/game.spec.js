@@ -109,6 +109,80 @@ test('editor drag, delete, rotate, wire removal, undo, redo, zoom and saving/loa
   await expect(page.locator('[data-wire]')).toHaveCount(1);
 });
 
+test('wire bend points are movable, cancel safely, undoable and saved with the circuit', async ({page}) => {
+  await page.locator('.topbar [data-nav="laboratory"]').click();
+  await connect(page, 'battery:p', 'bulb:p');
+  await connect(page, 'bulb:n', 'battery:n');
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+
+  await page.locator('[data-wire]').first().click({force: true});
+  const routedWireId = await page.locator('.wire-group.selected').getAttribute('data-wire');
+  await expect(page.locator('.terminal.wire-endpoint-selected')).toHaveCount(2);
+  await page.locator('[data-route-action="add"]').click();
+  const handle = page.locator('[data-bend-point]').first();
+  await expect(handle).toBeVisible();
+  const initial = {x: Number(await handle.getAttribute('cx')), y: Number(await handle.getAttribute('cy'))};
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 55, box.y + box.height / 2 - 35, {steps: 5});
+  await page.mouse.up();
+  const moved = {x: Number(await page.locator('[data-bend-point]').first().getAttribute('cx')), y: Number(await page.locator('[data-bend-point]').first().getAttribute('cy'))};
+  expect(moved).not.toEqual(initial);
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator('[data-bend-point]').first()).toHaveAttribute('cx', String(initial.x));
+  await page.locator('[data-action="redo"]').click();
+  await expect(page.locator('[data-bend-point]').first()).toHaveAttribute('cx', String(moved.x));
+
+  const beforeCancel = {x: Number(await page.locator('[data-bend-point]').first().getAttribute('cx')), y: Number(await page.locator('[data-bend-point]').first().getAttribute('cy'))};
+  const currentBox = await page.locator('[data-bend-point]').first().boundingBox();
+  await page.mouse.move(currentBox.x + currentBox.width / 2, currentBox.y + currentBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(currentBox.x + currentBox.width / 2 + 35, currentBox.y + currentBox.height / 2 + 25, {steps: 4});
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('[data-bend-point]').first()).toHaveAttribute('cx', String(beforeCancel.x));
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator('[data-bend-point]').first()).toHaveAttribute('cx', String(initial.x));
+  await page.locator('[data-action="redo"]').click();
+
+  await page.locator('[data-action="save"]').click();
+  await page.locator('#save-form input').fill('Routed wire');
+  await page.locator('#save-form button.primary').click();
+  const savedBends = await page.evaluate(id => JSON.parse(localStorage.getItem('electrician_v1_guest')).circuits
+    .find(design => design.title === 'Routed wire').circuit.wires.find(wire => wire.id === id)?.points?.length || 0, routedWireId);
+  expect(savedBends).toBe(1);
+  await page.locator('[data-route-action="reset"]').click();
+  await expect(page.locator('[data-bend-point]')).toHaveCount(0);
+  await page.locator('[data-action="load"]').click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('[data-open-save]').click();
+  const routeIndex = await page.locator('[data-wire]').evaluateAll((nodes, id) => nodes.findIndex(node => node.dataset.wire === id), routedWireId);
+  const routedWire = page.locator('[data-wire]').nth(routeIndex);
+  await expect(routedWire).toHaveAttribute('data-route-point-count', '1');
+  await routedWire.focus();
+  await page.keyboard.press('Enter');
+  await expect(routedWire).toHaveClass(/selected/);
+  await expect(page.locator('[data-bend-point]')).toHaveCount(1);
+  await expect(page.locator('.wire-route-help')).toContainText('crossing is not an electrical connection');
+  const loadedPoint = page.locator('[data-bend-point]').first();
+  const loadedX = Number(await loadedPoint.getAttribute('cx'));
+  await loadedPoint.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-bend-point]').first()).toHaveAttribute('cx', String(loadedX + 12));
+  await page.keyboard.press('Delete');
+  await expect(page.locator('[data-bend-point]')).toHaveCount(0);
+  await expect(page.locator('[data-wire]')).toHaveCount(2);
+  await page.locator('[data-action="undo"]').click();
+  await expect(page.locator('[data-bend-point]')).toHaveCount(1);
+  await page.locator('[data-bend-insert]').first().click({force: true});
+  await expect(page.locator('[data-bend-point]')).toHaveCount(2);
+  await page.locator('[data-route-action="remove-last"]').click();
+  await expect(page.locator('[data-bend-point]')).toHaveCount(1);
+});
+
 test('selecting a switch reveals an undoable control with localized open and close actions', async ({ page }) => {
   await page.locator('.topbar [data-nav="laboratory"]').click();
   await page.locator('[data-add="switch"]').click();

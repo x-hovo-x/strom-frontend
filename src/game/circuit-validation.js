@@ -1,3 +1,6 @@
+export const MAX_WIRE_POINTS = 32;
+export const WIRE_POINT_LIMIT = 9000;
+
 export function validCircuit(value, catalog) {
   if (!value || !Array.isArray(value.components) || !Array.isArray(value.wires) || value.components.length > 150 || value.wires.length > 400) return false;
   const ids = new Set();
@@ -17,6 +20,10 @@ export function validCircuit(value, catalog) {
   const wireIds = new Set();
   return value.wires.every(wire => {
     if (!wire || typeof wire.id !== 'string' || !/^[\w-]{1,80}$/.test(wire.id) || wireIds.has(wire.id) || !terminals.has(wire.from) || !terminals.has(wire.to) || wire.from === wire.to) return false;
+    if (wire.points !== undefined && wire.points !== null && (!Array.isArray(wire.points) || wire.points.length > MAX_WIRE_POINTS
+      || wire.points.some(point => !point || typeof point !== 'object' || Array.isArray(point)
+        || !Number.isFinite(point.x) || !Number.isFinite(point.y)
+        || Math.abs(point.x) > WIRE_POINT_LIMIT || Math.abs(point.y) > WIRE_POINT_LIMIT))) return false;
     wireIds.add(wire.id);
     return true;
   });

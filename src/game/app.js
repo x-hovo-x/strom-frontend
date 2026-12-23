@@ -13,6 +13,7 @@ import {bindHome, homeHtml} from './home-view.js';
 import {bindExperiments, disposeExperiments, experimentsHtml} from './experiments-view.js';
 import {createExperiment, EXPERIMENTS, setExperimentRunning} from '../physics/experiments.js';
 import {guideForLevel, learningGuideHtml} from './learning-view.js';
+import {activityFor, createRepairChallenge, MISSION_ACTIVITY_TYPES} from './mission-activities.js';
 import {escapeHtml as e, getLanguage, LANGUAGES, localized, number, parseLocalizedNumber, setLanguage, t} from './locales.js';
 import {progressViewHtml} from './progress-view.js';
 import {simulationViewHtml} from './simulation-view.js';
@@ -40,6 +41,7 @@ const state = {
   history: createHistory(starter()), viewport: { x: 0, y: 0, width: 1000, height: 620 },
   selected: null, selectedKind: null, pending: null, simulation: 'stopped', result: null,
   hintsUsed: 0, answer: '', calculationSubmitted: false, predictionNotice: null, startedAt: Date.now(), completion: null, notice: null, learningGuide: null,
+  activityStage: 'connect', activityEvidence: {}, activityWorks: {}, activityAnswer: '', activityHints: {connect: 0, repair: 0, calculate: 0}, activityNotice: null,
   modal: null, authTab: 'login', authError: null, authNotice: null, pendingUsername: '', pendingEmail: '', verificationEmailSent: false,
   busy: false, online: false, savedId: null,
   experiments: experimentStates, experimentKind: 'capacitor', experimentReturnScreen: 'campaign',
@@ -126,7 +128,11 @@ function firstGuide(level) {
 function saveDraft() {
   if (!['editor', 'home'].includes(state.screen)) return;
   progress.drafts ||= {};
-  progress.drafts[draftId()] = { circuit: clone(state.history.value), hintsUsed: state.hintsUsed, answer: state.answer, calculationSubmitted: state.calculationSubmitted, savedId: state.savedId };
+  if (state.level?.activities) state.activityWorks[state.activityStage] = clone(state.history.value);
+  progress.drafts[draftId()] = { circuit: clone(state.history.value), hintsUsed: state.hintsUsed, answer: state.answer,
+    calculationSubmitted: state.calculationSubmitted, savedId: state.savedId, activityStage: state.activityStage,
+    activityEvidence: clone(state.activityEvidence), activityWorks: clone(state.activityWorks),
+    activityAnswer: state.activityAnswer, activityHints: clone(state.activityHints) };
   if (isHome()) progress.drafts.home = progress.drafts[draftId()];
   persist();
 }
@@ -142,15 +148,31 @@ function openWorkspace(level = null, home = false) {
   state.learningGuide = state.screen === 'editor' ? firstGuide(level) : null;
   const draft = progress.drafts?.[draftId()];
   const initial = level?.starter ? clone(level.starter) : home ? { components: [], wires: [] } : starter();
-  const previousHome = progress.drafts?.home?.circuit?.home;
+  const previousHome = !level ? progress.drafts?.home?.circuit?.home : initial.home;
   initial.home = validHome(previousHome) ? upgradeHome(previousHome) : createHome();
-  const restored = draft?.circuit;
+  state.activityEvidence = level?.activities && draft?.activityEvidence && typeof draft.activityEvidence === 'object' ? clone(draft.activityEvidence) : {};
+  state.activityWorks = level?.activities && draft?.activityWorks && typeof draft.activityWorks === 'object' ? clone(draft.activityWorks) : {};
+  state.activityStage = MISSION_ACTIVITY_TYPES.includes(draft?.activityStage) ? draft.activityStage : 'connect';
+  if (state.activityStage === 'repair' && state.activityEvidence.connect?.solution && !state.activityEvidence.repair?.challenge) {
+    try {
+      const challenge = createRepairChallenge(level, state.activityEvidence.connect.solution);
+      state.activityEvidence.repair = {challenge: challenge.circuit, faultKey: challenge.key};
+    }
+    catch { state.activityStage = 'connect'; }
+  }
+  if (state.activityStage === 'repair' && !state.activityWorks.repair && state.activityEvidence.repair?.challenge) {
+    state.activityWorks.repair = clone(state.activityEvidence.repair.challenge);
+  }
+  state.activityAnswer = String(draft?.activityAnswer ?? '');
+  state.activityHints = Object.fromEntries(MISSION_ACTIVITY_TYPES.map(type => [type, Math.max(0, Math.min(3, Number(draft?.activityHints?.[type]) || 0))]));
+  const restored = state.activityWorks[state.activityStage] || draft?.circuit;
   const restoredHome = restored?.home && validHome(restored.home) ? upgradeHome(restored.home) : null;
   state.history.replace(validCircuit(restored, COMPONENTS) && restoredHome ? {...restored, home: restoredHome} : initial);
   state.savedId = progress.circuits.some(item => item.id === draft?.savedId) ? draft.savedId : null;
   state.hintsUsed = Math.min(level?.hints.length || 0, Math.max(0, Number(draft?.hintsUsed) || 0));
   state.answer = String(draft?.answer ?? '');
   state.calculationSubmitted = Boolean(level?.calculation && draft?.calculationSubmitted);
+  state.activityNotice = null;
   state.predictionNotice = null;
   state.pending = null; state.reconnecting = null; state.selected = null; state.selectedKind = null; state.completion = null; state.notice = null;
   state.simulation = 'stopped'; state.result = null; state.startedAt = Date.now();
@@ -232,6 +254,22 @@ function returnFromExperiments() {
 function changed() {
   validationRevision++;
   state.completion = null;
+  state.activityNotice = null;
+  if (state.level?.activities) {
+    const index = MISSION_ACTIVITY_TYPES.indexOf(state.activityStage);
+    const repairChallenge = state.activityStage === 'repair' ? state.activityEvidence.repair : null;
+    for (const type of MISSION_ACTIVITY_TYPES.slice(index)) delete state.activityEvidence[type];
+    delete state.activityEvidence.submissionId;
+    if (state.activityStage === 'connect') {
+      delete state.activityEvidence.repair;
+      delete state.activityEvidence.calculate;
+    } else if (state.activityStage === 'repair') {
+      state.activityEvidence.repair = repairChallenge?.challenge
+        ? {type: 'repair', challenge: repairChallenge.challenge, faultKey: repairChallenge.faultKey} : undefined;
+      delete state.activityEvidence.calculate;
+    }
+    state.activityWorks[state.activityStage] = clone(state.history.value);
+  }
   state.reconnecting = null;
   if (state.simulation === 'running') state.result = solveCircuit(state.history.value);
   else { state.result = null; state.simulation = 'stopped'; }
@@ -286,6 +324,7 @@ function campaignHtml() {
 function missionHtml() {
   const level = state.level;
   if (!level) return '';
+  if (level.activities) return missionActivitiesHtml(level);
   const revealedHints = level.hints.slice(0, state.hintsUsed);
   const experiment = level.id === 54 ? 'capacitor'
     : [59, 60, 85, 87, 89, 90].includes(level.id) ? 'storage'
@@ -302,6 +341,23 @@ function missionHtml() {
     </div>
     ${revealedHints.length ? `<ol class="hint-message" aria-label="${t('hint')}">${revealedHints.map(hint => `<li>${e(localized(hint))}</li>`).join('')}</ol>` : ''}
   </section>`;
+}
+
+function missionActivitiesHtml(level) {
+  const stage = state.activityStage;
+  const currentIndex = MISSION_ACTIVITY_TYPES.indexOf(stage);
+  const current = activityFor(level, stage);
+  const evidence = state.activityEvidence;
+  const stageLabels = MISSION_ACTIVITY_TYPES.map((type, index) => {
+    const done = Boolean(evidence[type]?.validated);
+    const available = index <= currentIndex || done;
+    return `<button type="button" class="mission-activity-tab ${stage === type ? 'active' : ''} ${done ? 'complete' : ''}" data-activity-stage="${type}" ${available ? '' : 'disabled'} aria-current="${stage === type ? 'step' : 'false'}"><span>${done ? '✓' : index + 1}</span>${t(`activity_${type}`)}</button>`;
+  }).join('');
+  const hints = (current?.hints || []).slice(0, state.activityHints[stage] || 0);
+  const answer = stage === 'calculate' ? `<div class="field calculation-field"><label for="activity-answer">${e(localized(current.prompt))}</label><input id="activity-answer" type="text" inputmode="decimal" autocomplete="off" value="${e(state.activityAnswer)}" aria-describedby="activity-calculation-help"><small id="activity-calculation-help">${t('calculationNumberGuidance')} · ${e(current.unit)}</small><p class="activity-formula">${state.activityHints.calculate >= 2 ? e(current.formula) : ''}</p></div>` : '';
+  const repairFault = stage === 'repair' ? `<p class="activity-fault-intro">${t('activityRepairIntro')} ${t(state.activityEvidence.repair?.faultKey || 'activityFault_wire')}</p>` : '';
+  const notice = state.activityNotice ? `<p class="activity-notice ${state.activityNotice === 'activityComplete' ? 'success' : 'error'}" role="status">${t(state.activityNotice)}</p>` : '';
+  return `<section class="mission-panel"><div class="mission-info"><span class="eyebrow">${t('level', {n: level.id})} · ${curriculumBand(level)}</span><h1>${e(localized(level.title))}</h1><p>${e(localized(level.description))}</p><details><summary>${t('learning')}</summary><p>${e(localized(level.objectives))}</p>${curriculumLinksHtml(level.curriculumReferences || [])}</details></div><section class="mission-activity-panel"><div class="activity-header"><span class="eyebrow">${t('missionActivities')}</span><span>${t('activityProgress', {current: currentIndex + 1})}</span></div><div class="mission-activity-tabs" role="list" aria-label="${t('missionActivities')}">${stageLabels}</div><div class="activity-instructions"><h2>${e(localized(current.title))}</h2><p>${e(localized(stage === 'calculate' ? current.prompt : current.instructions))}</p>${repairFault}</div>${answer}<div class="mission-actions"><button class="primary" data-action="check">✓ ${t(stage === 'calculate' ? 'activity_calculate' : 'check')}</button><button data-action="activity-hint" ${state.activityHints[stage] >= current.hints.length ? 'disabled' : ''}>☀ ${t('hint')} <small>${state.activityHints[stage]} / ${current.hints.length}</small></button></div>${hints.length ? `<ol class="hint-message" aria-label="${t('hint')}">${hints.map(hint => `<li>${e(localized(hint))}</li>`).join('')}</ol>` : ''}${notice}</section></section>`;
 }
 
 function toolbarHtml() {
@@ -342,7 +398,8 @@ function workspacePageHtml() {
   const available = state.level?.availableComponents || COMPONENTS.map(item => item.type);
   const formula = state.level?.calculation && state.hintsUsed >= 2 ? ({current: 'I = U / R', resistance: 'R = U / I', voltage: 'U = R × I', power: 'P = U × I'})[state.level.calculation.quantity] : null;
   const formulaNote = formula ? `<div class="formula-strip"><span>${t('formulas')}</span><b>${formula}</b></div>` : '';
-  return `<div class="workspace-heading"><button class="text-button" data-nav="campaign">← ${t('back')}</button><span class="sync-label">● ${t(state.user ? syncLabel() : 'guest')}</span></div>${missionHtml()}${!state.level && isHome() ? `<div class="page-heading"><span class="eyebrow">${t('home')}</span><h1>${t('homeIntro')}</h1><p>${t('homeBody')}</p></div>` : ''}${!isHome() && state.learningGuide ? learningGuideHtml(state.learningGuide, state.history.value) : ''}${toolbarHtml()}${resultHtml()}${isHome() ? homeHtml(state.history.value.home) : `<div class="editor-layout">${libraryHtml(available)}<div class="editor-center">${workspaceHtml(state)}${formulaNote}</div><aside class="editor-sidebar">${inspectorHtml(state)}${simulationViewHtml(state)}</aside></div><p class="model-note">ⓘ ${t('modelNote')}</p>`}`;
+  const calculationStage = Boolean(state.level?.activities && state.activityStage === 'calculate');
+  return `<div class="workspace-heading"><button class="text-button" data-nav="campaign">← ${t('back')}</button><span class="sync-label">● ${t(state.user ? syncLabel() : 'guest')}</span></div>${missionHtml()}${!state.level && isHome() ? `<div class="page-heading"><span class="eyebrow">${t('home')}</span><h1>${t('homeIntro')}</h1><p>${t('homeBody')}</p></div>` : ''}${!isHome() && state.learningGuide && !state.level?.activities ? learningGuideHtml(state.learningGuide, state.history.value) : ''}${calculationStage ? '' : toolbarHtml()}${resultHtml()}${calculationStage ? '' : isHome() ? homeHtml(state.history.value.home) : `<div class="editor-layout">${libraryHtml(available)}<div class="editor-center">${workspaceHtml(state)}${formulaNote}</div><aside class="editor-sidebar">${inspectorHtml(state)}${simulationViewHtml(state)}</aside></div><p class="model-note">ⓘ ${t('modelNote')}</p>`}`;
 }
 
 function progressHtml() {
@@ -442,7 +499,17 @@ function render() {
     if (!canAccessMission(state.user, level.id)) { promptRegistration('guestLimit'); return; }
     openWorkspace(level);
   });
+  root.querySelectorAll('[data-activity-stage]').forEach(button => button.onclick = () => selectActivityStage(button.dataset.activityStage));
   root.querySelectorAll('[data-action]').forEach(button => button.onclick = () => action(button.dataset.action));
+  root.querySelector('#activity-answer')?.addEventListener('input', event => {
+    validationRevision++;
+    state.activityAnswer = event.currentTarget.value;
+    delete state.activityEvidence.calculate;
+    delete state.activityEvidence.submissionId;
+    state.completion = null;
+    state.activityNotice = null;
+    saveDraft();
+  });
   root.querySelector('#language').onchange = async event => {
     languageRevision++;
     setLanguage(event.target.value);
@@ -553,6 +620,11 @@ async function action(name) {
   if (name === 'stop') { state.simulation = 'stopped'; state.result = null; }
   if (name === 'undo' || name === 'redo') { state.history[name](); reconcileEditorState(); changed(); }
   if (name === 'hint') { state.hintsUsed = Math.min(state.hintsUsed + 1, state.level.hints.length); saveDraft(); }
+  if (name === 'activity-hint' && state.level?.activities) {
+    state.activityHints[state.activityStage] = Math.min(3, state.activityHints[state.activityStage] + 1);
+    state.activityNotice = null;
+    saveDraft();
+  }
   if (name === 'learning-guide') state.learningGuide = guideForLevel(state.level) || 'wiring';
   if (name === 'dismiss-guide') {
     if (state.learningGuide) {
@@ -577,14 +649,182 @@ async function action(name) {
     });
     return;
   }
-  if (name === 'reset' && confirm(t('resetConfirm'))) { const initial = state.level?.starter ? clone(state.level.starter) : starter(); initial.home = createHome(); state.history.commit(initial); state.selected = null; state.selectedKind = null; state.pending = null; reconcileEditorState(); changed(); }
+  if (name === 'reset' && confirm(t('resetConfirm'))) {
+    const initial = state.activityStage === 'repair' && state.activityEvidence.repair?.challenge
+      ? clone(state.activityEvidence.repair.challenge) : state.level?.starter ? clone(state.level.starter) : starter();
+    if (!initial.home) initial.home = createHome();
+    state.history.commit(initial); state.selected = null; state.selectedKind = null; state.pending = null; reconcileEditorState(); changed();
+  }
   if (name === 'load') loadCloudCircuits();
-  if (name === 'check') { await checkSolution(); return; }
+  if (name === 'check') { await (state.level?.activities ? checkMissionActivity() : checkSolution()); return; }
   if (name === 'export') {
     const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, mode: isHome() ? 'home' : 'circuit', circuit: state.history.value, levelId: state.level?.id || null }, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a'); link.href = url; link.download = 'electrician-circuit.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   render();
+}
+
+function selectActivityStage(type) {
+  if (!state.level?.activities || !MISSION_ACTIVITY_TYPES.includes(type)) return;
+  const index = MISSION_ACTIVITY_TYPES.indexOf(type);
+  if (index > 0 && !state.activityEvidence[MISSION_ACTIVITY_TYPES[index - 1]]?.validated) return;
+  saveDraft();
+  validationRevision++;
+  state.activityStage = type;
+  if (type !== 'calculate') {
+    let circuit = state.activityWorks[type];
+    if (type === 'repair' && !circuit) circuit = state.activityEvidence.repair?.challenge;
+    if (type === 'connect' && !circuit) circuit = state.level.starter;
+    if (circuit) state.history.replace(clone(circuit));
+    state.simulation = 'stopped';
+    state.result = null;
+  }
+  state.activityNotice = null;
+  state.completion = null;
+  saveDraft();
+  render();
+}
+
+async function checkMissionActivity() {
+  const level = state.level;
+  if (!level?.activities || !canAccessMission(state.user, level.id)) {
+    if (level && !canAccessMission(state.user, level.id)) promptRegistration('guestLimit');
+    return;
+  }
+  const stage = state.activityStage;
+  const circuit = clone(state.history.value);
+  const circuitSnapshot = JSON.stringify(circuit);
+  const answerSnapshot = state.activityAnswer;
+  const userId = state.user?.userId || null;
+  const revision = ++validationRevision;
+  let answer = null;
+  if (stage === 'calculate') {
+    answer = parseLocalizedNumber(state.activityAnswer);
+    if (answer === null) {
+      state.activityNotice = 'activityCalculationAnswer';
+      render();
+      return;
+    }
+  }
+  const repairEvidence = state.activityEvidence.repair;
+  const challenge = stage === 'repair' ? repairEvidence?.challenge : null;
+  if (stage === 'repair' && !challenge) {
+    state.activityNotice = 'activityServerRejected';
+    render();
+    return;
+  }
+  state.activityNotice = null;
+  state.completion = null;
+  if (stage !== 'calculate') {
+    state.result = solveCircuit(circuit);
+    state.simulation = 'running';
+  }
+  render();
+  const current = () => revision === validationRevision && state.screen !== 'campaign' && state.level?.id === level.id
+    && state.activityStage === stage && state.startedAt === startedAtSnapshot && JSON.stringify(state.history.value) === circuitSnapshot
+    && state.activityAnswer === answerSnapshot && (state.user?.userId || null) === userId;
+  const startedAtSnapshot = state.startedAt;
+  let validation;
+  try {
+    validation = await request('/api/game/validate', {method: 'POST', body: JSON.stringify({
+      levelId: level.id, circuit, home: circuit.home || null, hintsUsed: Object.values(state.activityHints).reduce((sum, count) => sum + count, 0),
+      activityType: stage, activityAnswer: answer, challenge,
+      baseline: stage === 'repair' ? state.activityEvidence.connect?.solution : null,
+    })});
+  } catch (error) {
+    if (!current()) return;
+    state.activityNotice = error.status === 401 ? 'sessionExpired' : error.status === 403 ? 'guestLimit' : 'activityUnavailable';
+    state.completion = {complete: false, failures: [{code: error.status === 400 ? 'activityServerRejected' : 'activityUnavailable'}]};
+    render();
+    return;
+  }
+  if (!current()) return;
+  if (validation.complete !== true) {
+    state.activityNotice = stage === 'calculate' ? 'activityIncorrectAnswer' : 'activityTryAgain';
+    state.completion = {complete: false, failures: validation.failures || []};
+    state.simulation = 'stopped';
+    render();
+    return;
+  }
+  state.activityWorks[stage] = circuit;
+  state.activityEvidence[stage] = stage === 'calculate'
+    ? {type: stage, answer, validated: true}
+    : {type: stage, solution: circuit, validated: true};
+  state.activityNotice = 'activityComplete';
+  state.simulation = 'stopped';
+  if (stage === 'connect') {
+    try {
+      const generated = createRepairChallenge(level, circuit);
+      state.activityEvidence.repair = {type: 'repair', challenge: generated.circuit, faultKey: generated.key};
+      state.activityWorks.repair = clone(generated.circuit);
+      state.activityStage = 'repair';
+      state.history.replace(clone(generated.circuit));
+      state.result = isHome() ? null : solveCircuit(generated.circuit);
+    } catch {
+      state.activityStage = 'connect';
+      state.activityNotice = 'activityUnavailable';
+      state.activityWorks.connect = circuit;
+    }
+    saveDraft();
+    render();
+    return;
+  }
+  if (stage === 'repair') {
+    state.activityEvidence.repair = {...state.activityEvidence.repair, type: 'repair', solution: circuit, validated: true};
+    state.activityWorks.repair = circuit;
+    state.activityStage = 'calculate';
+    saveDraft();
+    render();
+    return;
+  }
+
+  const submissionId = state.activityEvidence.submissionId || crypto.randomUUID();
+  state.activityEvidence.submissionId = submissionId;
+  const activities = MISSION_ACTIVITY_TYPES.map(type => {
+    const item = state.activityEvidence[type];
+    return type === 'calculate' ? {type, answer: item.answer} : type === 'repair'
+      ? {type, challenge: item.challenge, solution: item.solution}
+      : {type, solution: item.solution};
+  });
+  const hintsUsed = Object.values(state.activityHints).reduce((sum, count) => sum + count, 0);
+  const timeSec = Math.max(1, Math.round((Date.now() - state.startedAt) / 1000));
+  saveDraft();
+  let finalResult;
+  try {
+    if (state.user) {
+      finalResult = await request('/api/game/results', {method: 'POST', body: JSON.stringify({
+        levelId: level.id, circuit: state.activityEvidence.repair.solution, home: state.activityEvidence.repair.solution.home || null,
+        hintsUsed, timeSec, submissionId, activities,
+      })});
+      if (finalResult.valid !== true) throw Object.assign(new Error('Server rejected mission evidence'), {status: 422});
+    } else {
+      finalResult = await request('/api/game/validate', {method: 'POST', body: JSON.stringify({
+        levelId: level.id, circuit: state.activityEvidence.repair.solution,
+        home: state.activityEvidence.repair.solution.home || null, hintsUsed, activityType: 'complete', activities,
+      })});
+      if (finalResult.complete !== true) throw Object.assign(new Error('Server rejected mission evidence'), {status: 422});
+    }
+  } catch (error) {
+    if (!current()) return;
+    state.activityNotice = error.status === 401 ? 'sessionExpired' : error.status === 409 ? 'progressBlocked'
+      : error.status === 400 || error.status === 422 ? 'activityServerRejected' : 'activitySubmissionPending';
+    state.completion = {complete: false, failures: [{code: error.status === 409 ? 'progressBlocked' : 'activityServerRejected'}]};
+    state.activityEvidence.calculate = {...state.activityEvidence.calculate, validated: true};
+    saveDraft();
+    render();
+    return;
+  }
+  if (!current()) return;
+  const score = state.user ? {stars: finalResult.attempt?.stars ?? finalResult.stars, xp: finalResult.attempt?.xp ?? finalResult.xp,
+    efficient: finalResult.attempt?.efficient === true} : finalResult.score;
+  const attempt = {submissionId, completed: true, score, failures: [], timeSec, hintsUsed};
+  Object.assign(progress, recordAttempt(progress, level, attempt));
+  state.activityEvidence.calculate = {...state.activityEvidence.calculate, submissionId, validated: true};
+  state.activityNotice = 'activityComplete';
+  state.completion = {submissionId, complete: true, failures: [], ...(score || {})};
+  persist();
+  render();
+  if (state.user) await syncProgress();
 }
 
 async function checkSolution() {

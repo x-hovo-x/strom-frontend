@@ -285,7 +285,7 @@ export function scoreLevel(level, circuit, {hintsUsed = 0, calculationCorrect = 
     : {efficient: circuit.components.length <= Math.max(expected, level.starter?.components?.length || 0),
       extraComponents: Math.max(0, circuit.components.length - Math.max(expected, level.starter?.components?.length || 0))};
   const efficient = efficiency.efficient;
-  const independent = hintsUsed === 0 && (!level.calculation || calculationCorrect);
+  const independent = hintsUsed === 0 && (!(level.calculation || level.activities?.calculate) || calculationCorrect);
   const stars = 1 + Number(efficient) + Number(efficient && independent);
   return {stars, xp: Math.round(level.xpReward * stars / 3), efficient, efficiency};
 }

@@ -4,6 +4,7 @@ import {access} from 'node:fs/promises';
 import {componentByType, COMPONENTS, createComponent} from '../src/game/catalog.js';
 import campaignFixture from '../src/game/campaign.json' with {type: 'json'};
 import {CHAPTERS, isUnlocked, levelById, LEVELS, scoreLevel, setCampaignContent, validateLevel} from '../src/game/campaign.js';
+import {createRepairChallenge, validateActivitySet} from '../src/game/mission-activities.js';
 
 assert.equal(setCampaignContent(campaignFixture), true);
 
@@ -68,6 +69,17 @@ test('100 authored levels, ten chapters, complete translations and valid prerequ
     assert.ok(level.prerequisites.every((id) => Number.isInteger(id) && id > 0 && id < level.id));
     assert.equal(isUnlocked(level, {}), level.prerequisites.length === 0);
     assert.equal(isUnlocked(level, Object.fromEntries(level.prerequisites.map((id) => [id, {completed: true}]))), true);
+    assert.deepEqual(Object.keys(level.activities || {}).sort(), ['calculate', 'connect', 'repair']);
+    for (const activity of Object.values(level.activities)) {
+      localized(activity.title);
+      activity.hints.forEach(localized);
+      assert.equal(activity.hints.length, 3);
+    }
+    localized(level.activities.connect.instructions);
+    localized(level.activities.repair.instructions);
+    localized(level.activities.calculate.prompt);
+    assert.ok(Number.isFinite(level.activities.calculate.answer));
+    assert.ok(Number.isFinite(level.activities.calculate.tolerance) && level.activities.calculate.tolerance >= 0);
     for (const type of level.availableComponents) assert.ok(componentByType(type));
     for (const [type, count] of Object.entries(level.requiredComponents)) {
       assert.ok(level.availableComponents.includes(type));
@@ -215,9 +227,9 @@ test('opening missions progress from repair and switching to prediction, measure
   ]);
   assert.equal(LEVELS[1].starter.wires.length, 1);
   assert.equal(LEVELS[2].validationRules.some(rule => rule.kind === 'switchControl'), true);
-  assert.equal(LEVELS[3].calculation.answer, 0.03);
+  assert.equal(LEVELS[3].activities.calculate.answer, 0.06);
   assert.equal(LEVELS[4].requiredComponents.ammeter, 1);
-  assert.equal(LEVELS[5].calculation.answer, 300);
+  assert.equal(LEVELS[5].activities.calculate.answer, 325);
   assert.ok(LEVELS.slice(6, 10).every(level => level.optionalPractice === true && level.prerequisites.includes(6)));
   assert.ok(LEVELS[10].prerequisites.includes(6));
 });
@@ -238,15 +250,27 @@ test('server campaign evaluator requires a correct prediction and verifies switc
   calculationCircuit.components.find(component => component.id === 'control').params.closed = true;
   calculationCircuit.wires = [wire('source:p', 'control:p'), wire('control:n', 'load:p'), wire('load:n', 'source:n')];
   const calculationResult = solveCircuit(calculationCircuit);
-  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult).failures.some(failure => failure.code === 'calculationAnswer'), true);
-  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult, 0.05).complete, false);
-  assert.equal(validateLevel(calculationLevel, calculationCircuit, calculationResult, 0.03).complete, true);
+  const calculationChallenge = createRepairChallenge(calculationLevel, calculationCircuit);
+  const activityEvidence = answer => [
+    {type: 'connect', solution: calculationCircuit},
+    {type: 'repair', challenge: calculationChallenge.circuit, solution: calculationCircuit},
+    {type: 'calculate', answer},
+  ];
+  assert.equal(validateActivitySet(calculationLevel, activityEvidence(calculationLevel.activities.calculate.answer)).complete, true);
+  assert.equal(validateActivitySet(calculationLevel, activityEvidence(calculationLevel.activities.calculate.answer + 1)).complete, false);
 
   const targetLevel = levelById(6);
   const targetCircuit = clone(targetLevel.starter);
   targetCircuit.components.find(component => component.id === 'load').params.resistance = 300;
   targetCircuit.wires = [wire('source:p', 'load:p'), wire('load:n', 'source:n')];
   const targetResult = solveCircuit(targetCircuit);
-  assert.equal(validateLevel(targetLevel, targetCircuit, targetResult, 300).complete, true);
-  assert.equal(validateLevel(targetLevel, targetCircuit, targetResult, 200).complete, false);
+  assert.equal(validateLevel(targetLevel, targetCircuit, targetResult).complete, true);
+  const targetChallenge = createRepairChallenge(targetLevel, targetCircuit);
+  const targetEvidence = answer => [
+    {type: 'connect', solution: targetCircuit},
+    {type: 'repair', challenge: targetChallenge.circuit, solution: targetCircuit},
+    {type: 'calculate', answer},
+  ];
+  assert.equal(validateActivitySet(targetLevel, targetEvidence(targetLevel.activities.calculate.answer)).complete, true);
+  assert.equal(validateActivitySet(targetLevel, targetEvidence(200)).complete, false);
 });

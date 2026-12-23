@@ -4,7 +4,7 @@ import {setCampaignContent} from './campaign.js';
 const CACHE_KEY = 'edubasic_campaign_content_v1';
 const LANGUAGE_CODES = ['de', 'en', 'ru'];
 
-function validContent(content) {
+function validContent(content, requireActivities = false) {
   return content?.schemaVersion === 1 && Array.isArray(content.chapters) && content.chapters.length === 10
     && Array.isArray(content.levels) && content.levels.length === 100
     && Array.isArray(content.curriculumReferences)
@@ -18,8 +18,31 @@ function validContent(content) {
         && typeof level.objectives?.[language] === 'string')
       && Array.isArray(level.hints) && level.hints.length > 0
       && level.hints.every(hint => LANGUAGE_CODES.every(language => typeof hint?.[language] === 'string'))
+      && (level.activities == null ? !requireActivities : validActivities(level.activities))
       && Array.isArray(level.starter?.components) && Array.isArray(level.starter?.wires)
       && Array.isArray(level.availableComponents) && Array.isArray(level.validationRules));
+}
+
+function validActivities(activities) {
+  if (!activities || !activities.connect || !activities.repair || !activities.calculate) return false;
+  for (const type of ['connect', 'repair']) {
+    const activity = activities[type];
+    if (!localized(activity.title) || !localized(activity.instructions) || !threeHints(activity.hints)) return false;
+  }
+  const calculation = activities.calculate;
+  return localized(calculation.title) && localized(calculation.prompt) && threeHints(calculation.hints)
+    && typeof calculation.formula === 'string' && calculation.formula.length > 0
+    && typeof calculation.unit === 'string' && calculation.unit.length > 0
+    && Number.isFinite(calculation.answer) && Number.isFinite(calculation.tolerance) && calculation.tolerance >= 0
+    && calculation.values && typeof calculation.values === 'object' && !Array.isArray(calculation.values);
+}
+
+function localized(value) {
+  return LANGUAGE_CODES.every(language => typeof value?.[language] === 'string' && value[language].trim());
+}
+
+function threeHints(hints) {
+  return Array.isArray(hints) && hints.length === 3 && hints.every(localized);
 }
 
 function readCache() {
@@ -54,5 +77,5 @@ export async function loadCampaignContent() {
 }
 
 export function validateCampaignImport(content) {
-  return validContent(content);
+  return validContent(content, true);
 }

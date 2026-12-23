@@ -10,6 +10,7 @@
     "sync:backend-engine": "node scripts/sync-backend-engine.mjs",
     "check:backend-engine": "node scripts/sync-backend-engine.mjs --check",
     "review:campaign": "node scripts/review-campaign.mjs",
+    "update:mission-activities": "node scripts/update-mission-activities.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "playwright test"
   },

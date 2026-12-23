@@ -5,7 +5,12 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"offline"}' }));
   await page.route('**/api/game/validate', route => {
     const request = route.request().postDataJSON();
-    const complete = request.levelId === 1 && request.circuit.wires.length === 2;
+    const level = campaignFixture.levels.find(item => item.id === request.levelId);
+    const complete = request.levelId === 1 && (request.activityType === 'connect' && request.circuit.wires.length === 2
+      || request.activityType === 'repair' && request.circuit.wires.length === 2 && request.challenge?.wires.length === 1
+      || request.activityType === 'calculate' && request.activityAnswer === level.activities.calculate.answer
+      || request.activityType === 'complete' && request.activities?.length === 3
+        && request.activities.find(item => item.type === 'calculate')?.answer === level.activities.calculate.answer);
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({
       invalid: false,
       complete,
@@ -31,11 +36,48 @@ test('a failed validation request preserves the design and does not award local 
   await connect(page, terminals[0], terminals[2]);
   await connect(page, terminals[1], terminals[3]);
   await page.locator('[data-action="check"]').click();
-  await expect(page.locator('.notice')).toContainText('Server validation is currently unavailable');
+  await expect(page.locator('.activity-notice')).toContainText('Validation is unavailable right now');
   await expect(page.locator('.result-success')).toHaveCount(0);
   await expect(page.locator('[data-wire]')).toHaveCount(2);
   await page.locator('.topbar button[data-nav="campaign"]').click();
   await expect(page.locator('.level-card[data-level="2"]')).toBeDisabled();
+});
+
+test('every mission requires a checked build, repair, and correct calculation before completion', async ({page}) => {
+  let builtCircuit;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/game/validate') && request.postDataJSON()?.activityType === 'connect') {
+      builtCircuit = request.postDataJSON().circuit;
+    }
+  });
+  await page.locator('.level-card[data-level="1"]').click();
+  await expect(page.locator('.mission-activity-panel')).toContainText('Build the solution');
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Find the mistake');
+
+  const challengeWires = await page.locator('[data-wire]').evaluateAll(nodes => nodes.map(node => node.dataset.wire));
+  const savedRepairWires = await page.evaluate(() => JSON.parse(localStorage.getItem('electrician_v1_guest')).drafts.level_1.circuit.wires);
+  expect(challengeWires, JSON.stringify({challengeWires, savedRepairWires})).toHaveLength(1);
+  const remainingWire = builtCircuit.wires.find(item => challengeWires.includes(item.id));
+  const missingWire = builtCircuit.wires.find(item => item.id !== remainingWire?.id);
+  expect(missingWire).toBeTruthy();
+  await connect(page, missingWire.from, missingWire.to);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.mission-activity-panel')).toContainText(campaignFixture.levels[0].activities.calculate.title.en);
+
+  await page.locator('#activity-answer').fill('4.4');
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.activity-notice')).toContainText('That answer is not correct yet');
+  await expect(page.locator('.result-success')).toHaveCount(0);
+
+  await page.locator('#activity-answer').fill(String(campaignFixture.levels[0].activities.calculate.answer));
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.activity-notice')).toContainText('Activity complete');
+  await page.locator('.topbar button[data-nav="campaign"]').click();
+  await expect(page.locator('.level-card[data-level="2"]')).toBeEnabled();
 });
 
 test('guest free play requires a verified account and sign-in migrates the saved guest design', async ({page}) => {
@@ -147,6 +189,38 @@ async function clickWireStroke(page, wire) {
   await page.mouse.click(point.x, point.y);
 }
 
+async function prepareGuestMissionForCalculation(page, levelId = 1) {
+  let builtCircuit;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/game/validate') && request.postDataJSON()?.levelId === levelId
+      && request.postDataJSON()?.activityType === 'connect') builtCircuit = request.postDataJSON().circuit;
+  });
+  await page.locator(`.level-card[data-level="${levelId}"]`).click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  await page.locator('[data-action="start"]').click();
+  await expect(page.locator('.illuminated')).toHaveCount(1);
+  await page.locator('[data-action="pause"]').click();
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Find the mistake');
+
+  const challengeWires = await page.locator('[data-wire]').evaluateAll(nodes => nodes.map(node => node.dataset.wire));
+  const remainingWire = builtCircuit.wires.find(item => challengeWires.includes(item.id));
+  const missingWire = builtCircuit.wires.find(item => item.id !== remainingWire?.id);
+  await connect(page, missingWire.from, missingWire.to);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.activity-instructions h2')).toHaveText(campaignFixture.levels[levelId - 1].activities.calculate.title.en);
+  return campaignFixture.levels[levelId - 1].activities.calculate;
+}
+
+async function completeGuestMission(page, levelId = 1) {
+  const calculation = await prepareGuestMissionForCalculation(page, levelId);
+  await page.locator('#activity-answer').fill(String(calculation.answer));
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.result-success')).toBeVisible();
+}
+
 async function signInAsVerified(page) {
   await page.addInitScript(() => {
     localStorage.setItem('strom_jwt_token', 'verified-test-session');
@@ -201,23 +275,13 @@ test('account dropdown keeps the session until explicit logout and retains the l
 test('complete a real circuit, switch languages without losing work and restore progress', async ({ page }) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.locator('.level-card[data-level="1"]').click();
-  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
-  expect(terminals).toHaveLength(4);
-  const [a, b, c, d] = terminals;
-  await connect(page, a, c);
-  await connect(page, b, d);
+  await completeGuestMission(page, 1);
+  await page.locator('[data-activity-stage="repair"]').click();
   await page.selectOption('#language', 'de');
   await expect(page.locator('[data-wire]')).toHaveCount(2);
   await expect(page.locator('[data-action="check"]')).toHaveText(/Lösung prüfen/);
-  await page.locator('[data-action="start"]').click();
-  await expect(page.locator('.illuminated')).toHaveCount(1);
-  await page.locator('[data-action="pause"]').click();
-  await expect(page.locator('.energized')).toHaveCount(0);
-  await page.locator('[data-action="check"]').click();
-  await expect(page.locator('.result-success')).toBeVisible();
   await page.selectOption('#language', 'ru');
-  await expect(page.locator('[data-action="check"]')).toHaveText(/Проверить/);
+  await expect(page.locator('[data-action="check"]')).toHaveText(/Проверить решение/);
   await expect(page.locator('[data-wire]')).toHaveCount(2);
   await page.locator('[data-action="save"]').click();
   await page.locator('#save-form input').fill('My first circuit');
@@ -254,7 +318,7 @@ test('editor drag, delete, rotate, wire removal, undo, redo, zoom and saving/loa
   await page.locator('[data-action="redo"]').click();
   await expect(page.locator('[data-component]')).toHaveCount(2);
   await connect(page, 'battery:p', 'bulb:p');
-  await page.locator('[data-wire]').click({ force: true });
+  await clickWireStroke(page, page.locator('[data-wire]').first());
   await expect(page.locator('.inspector')).toContainText('Wire');
   await page.locator('.inspector [data-action="remove"]').click();
   await expect(page.locator('[data-wire]')).toHaveCount(0);
@@ -416,38 +480,19 @@ test('a wire endpoint can be reconnected by selecting a new terminal or dragging
   await expect(selectedWire).toHaveAttribute('aria-label', originalLabel);
 });
 
-test('a calculation mission blocks wrong predictions and sends the confirmed answer for validation', async ({page}) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('electrician_v1_guest', JSON.stringify({
-      levels: [1, 2, 3].map(levelId => ({levelId, completed: true, stars: 1, xp: 10, attempts: 1})),
-      drafts: {}, circuits: [], pending: [], learningGuides: ['wiring'],
-    }));
-  });
-  await page.goto('/');
-  await page.locator('.level-card[data-level="4"]').click();
-  await expect(page.locator('.calculation-stages')).toBeVisible();
-  await expect(page.locator('[data-action="start"]')).toBeDisabled();
-  await expect(page.locator('[data-action="check"]')).toBeDisabled();
-
-  await page.locator('#calculation-answer').fill('0.02');
-  await page.locator('[data-action="submit-prediction"]').click();
-  await expect(page.locator('.prediction-feedback')).toContainText('Not yet');
-  await expect(page.locator('[data-action="start"]')).toBeDisabled();
-
-  await page.locator('[data-action="hint"]').click();
-  await page.locator('[data-action="hint"]').click();
-  await page.locator('[data-action="hint"]').click();
-  await expect(page.locator('.hint-message')).toContainText('0.03 A');
-  await page.locator('#calculation-answer').fill('0.03');
-  await page.locator('[data-action="submit-prediction"]').click();
-  await expect(page.locator('.prediction-feedback')).toContainText('Correct');
-  await expect(page.locator('[data-action="start"]')).toBeEnabled();
-
-  const validationRequest = page.waitForRequest(request => request.url().includes('/api/game/validate'));
+test('a calculation activity rejects a wrong answer and validates the corrected answer', async ({page}) => {
+  const calculation = await prepareGuestMissionForCalculation(page, 1);
+  await page.locator('#activity-answer').fill(String(calculation.answer + 1));
   await page.locator('[data-action="check"]').click();
-  const payload = (await validationRequest).postDataJSON();
-  expect(payload.calculationAnswer).toBe(0.03);
-  await expect(page.locator('.result-banner')).toContainText('Not quite yet');
+  await expect(page.locator('.activity-notice')).toContainText('That answer is not correct yet');
+  await expect(page.locator('.result-success')).toHaveCount(0);
+
+  const validationRequest = page.waitForRequest(request => request.url().includes('/api/game/validate')
+    && request.postDataJSON()?.activityType === 'calculate');
+  await page.locator('#activity-answer').fill(String(calculation.answer));
+  await page.locator('[data-action="check"]').click();
+  expect((await validationRequest).postDataJSON().activityAnswer).toBe(calculation.answer);
+  await expect(page.locator('.result-success')).toBeVisible();
 });
 
 test('selecting a switch reveals an undoable control with localized open and close actions', async ({ page }) => {
@@ -620,6 +665,13 @@ test('administrator edits and publishes a revisioned campaign from /admin', asyn
   expect(previewRequest.levelId).toBe(1);
   expect(previewRequest.content.chapters[0].title.en).toBe('First steps in current');
   expect(previewRequest.circuit.components.length).toBeGreaterThan(0);
+  expect(previewRequest.activityType).toBe('connect');
+
+  await page.locator('[data-preview-activity]').selectOption('calculate');
+  await page.locator('#admin-preview-answer').fill(String(campaignFixture.levels[0].activities.calculate.answer));
+  await page.locator('[data-admin="preview-run"]').click();
+  expect(previewRequest.activityType).toBe('calculate');
+  expect(previewRequest.activityAnswer).toBe(campaignFixture.levels[0].activities.calculate.answer);
 
   await page.locator('[data-admin="publish"]').click();
   await expect(page.locator('#admin-publish-dialog')).toBeVisible();

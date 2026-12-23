@@ -43,6 +43,21 @@ export function validateAdminCampaign(content) {
   content.levels.forEach((level, index) => {
     for (const field of ['title', 'description', 'instructions', 'objectives']) checkLocalized(level[field], `levels.${index}.${field}`);
     level.hints.forEach((hint, hintIndex) => checkLocalized(hint, `levels.${index}.hints.${hintIndex}`));
+    for (const type of ['connect', 'repair']) {
+      const activity = level.activities?.[type];
+      checkLocalized(activity?.title, `levels.${index}.activities.${type}.title`);
+      checkLocalized(activity?.instructions, `levels.${index}.activities.${type}.instructions`);
+      activity?.hints?.forEach((hint, hintIndex) => checkLocalized(hint, `levels.${index}.activities.${type}.hints.${hintIndex}`));
+      if (activity?.hints?.length !== 3) errors.push({path: `levels.${index}.activities.${type}.hints`, code: 'required'});
+    }
+    const calculation = level.activities?.calculate;
+    checkLocalized(calculation?.title, `levels.${index}.activities.calculate.title`);
+    checkLocalized(calculation?.prompt, `levels.${index}.activities.calculate.prompt`);
+    calculation?.hints?.forEach((hint, hintIndex) => checkLocalized(hint, `levels.${index}.activities.calculate.hints.${hintIndex}`));
+    if (calculation?.hints?.length !== 3 || !calculation?.formula || !calculation?.unit
+      || !Number.isFinite(calculation?.answer) || !Number.isFinite(calculation?.tolerance) || calculation.tolerance < 0) {
+      errors.push({path: `levels.${index}.activities.calculate`, code: 'required'});
+    }
     if (!Array.isArray(level.validationRules) || !level.validationRules.length) errors.push({path: `levels.${index}.validationRules`, code: 'required'});
     const starterIds = new Set((level.starter?.components || []).map(component => component.id));
     level.validationRules?.forEach((rule, ruleIndex) => {

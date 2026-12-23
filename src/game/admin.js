@@ -3,10 +3,10 @@ import './admin.css';
 import {getStoredUser, login, logout, request} from '../api.js';
 import {validateCampaignImport} from './content.js';
 import {createAdminWorkspace} from './admin-workspace.js';
-import {languagePickerHtml, localizedInputsHtml, objectiveEditorHtml, studentPreviewHtml} from './admin-fields.js';
+import {languagePickerHtml, localizedInputsHtml, missionActivitiesEditorHtml, objectiveEditorHtml, studentPreviewHtml} from './admin-fields.js';
 import {bindEditor, disposeEditorInteractions, inspectorHtml, libraryHtml, workspaceHtml} from './editor.js';
 import {bindHome, homeHtml} from './home-view.js';
-import {escapeHtml as e, getLanguage, LANGUAGES, setLanguage, t} from './locales.js';
+import {escapeHtml as e, getLanguage, LANGUAGES, parseLocalizedNumber, setLanguage, t} from './locales.js';
 import {
   changedCampaignItems,
   clearAdminDraft,
@@ -18,6 +18,7 @@ import {
   writeAdminDraft
 } from './admin-model.js';
 import {COMPONENTS} from './catalog.js';
+import {createRepairChallenge} from './mission-activities.js';
 
 const root = document.querySelector('#app');
 const state = {
@@ -25,6 +26,7 @@ const state = {
   selection: 'level:1', tab: 'content', editingLanguage: getLanguage(), search: '',
   workspace: null, workspaceLevelId: null, advancedOpen: false, advancedText: '', advancedDirty: false,
   busy: false, busyPreview: false, confirmOpen: false, message: null, preview: null,
+  previewActivityType: 'connect', previewAnswer: '',
   staleDraft: null, draftStored: true, fieldErrors: [], draftVersion: 0,
 };
 
@@ -49,7 +51,7 @@ function render() {
 function captureAdminFocus() {
   const active = document.activeElement;
   if (!active || !root.contains(active)) return null;
-  return {id: active.id, focus: active.dataset.adminFocus, field: active.dataset.adminField, language: active.dataset.language, hint: active.dataset.adminHint, rule: active.dataset.ruleField, ruleIndex: active.dataset.ruleIndex, tab: active.dataset.adminTab, selection: active.dataset.selectItem, start: active.selectionStart, end: active.selectionEnd};
+  return {id: active.id, focus: active.dataset.adminFocus, field: active.dataset.adminField, language: active.dataset.language, hint: active.dataset.adminHint, rule: active.dataset.ruleField, ruleIndex: active.dataset.ruleIndex, activityField: active.dataset.activityField, activityType: active.dataset.activityType, activityHint: active.dataset.activityHint, activityHintIndex: active.dataset.hintIndex, tab: active.dataset.adminTab, selection: active.dataset.selectItem, start: active.selectionStart, end: active.selectionEnd};
 }
 
 function restoreAdminFocus(previous) {
@@ -59,7 +61,9 @@ function restoreAdminFocus(previous) {
       : previous.field ? [...root.querySelectorAll('[data-admin-field]')].find(item => item.dataset.adminField === previous.field && item.dataset.language === previous.language)
       : previous.hint !== undefined ? [...root.querySelectorAll('[data-admin-hint]')].find(item => item.dataset.adminHint === previous.hint)
         : previous.rule ? [...root.querySelectorAll('[data-rule-field]')].find(item => item.dataset.ruleField === previous.rule && item.dataset.ruleIndex === previous.ruleIndex)
-          : previous.tab ? [...root.querySelectorAll('[data-admin-tab]')].find(item => item.dataset.adminTab === previous.tab)
+          : previous.activityField ? [...root.querySelectorAll('[data-activity-field]')].find(item => item.dataset.activityField === previous.activityField && item.dataset.activityType === previous.activityType && item.dataset.language === previous.language)
+            : previous.activityHint ? [...root.querySelectorAll('[data-activity-hint]')].find(item => item.dataset.activityHint === previous.activityHint && item.dataset.hintIndex === previous.activityHintIndex && item.dataset.language === previous.language)
+              : previous.tab ? [...root.querySelectorAll('[data-admin-tab]')].find(item => item.dataset.adminTab === previous.tab)
             : previous.selection ? [...root.querySelectorAll('[data-select-item]')].find(item => item.dataset.selectItem === previous.selection) : null;
   if (!target) return;
   target.focus({preventScroll: true});
@@ -86,6 +90,8 @@ function bindPageEvents() {
   root.querySelectorAll('[data-select-item]').forEach(button => button.addEventListener('click', () => selectItem(button.dataset.selectItem)));
   root.querySelector('#admin-search')?.addEventListener('input', filterSidebar);
   root.querySelectorAll('[data-admin-field]').forEach(field => field.addEventListener('input', updateLocalizedField));
+  root.querySelectorAll('[data-activity-field]').forEach(field => field.addEventListener('input', updateMissionActivityField));
+  root.querySelectorAll('[data-activity-hint]').forEach(field => field.addEventListener('input', updateMissionActivityHint));
   root.querySelectorAll('[data-admin-hint]').forEach(field => field.addEventListener('input', updateHint));
   root.querySelectorAll('[data-level-setting]').forEach(field => field.addEventListener('change', updateLevelSetting));
   root.querySelectorAll('[data-available-component]').forEach(field => field.addEventListener('change', toggleAvailableComponent));
@@ -97,6 +103,8 @@ function bindPageEvents() {
   root.querySelector('[data-admin-action="add-rule"]')?.addEventListener('click', addRule);
   root.querySelectorAll('[data-calculation-field]').forEach(field => field.addEventListener('change', updateCalculationField));
   root.querySelectorAll('[data-admin="preview-run"]').forEach(button => button.addEventListener('click', runPreview));
+  root.querySelector('[data-preview-activity]')?.addEventListener('change', event => { state.previewActivityType = event.currentTarget.value; state.preview = null; render(); });
+  root.querySelector('#admin-preview-answer')?.addEventListener('input', event => { state.previewAnswer = event.currentTarget.value; });
   root.querySelector('[data-admin="reset-starter"]')?.addEventListener('click', resetStarter);
   root.querySelectorAll('[data-admin-action="add-hint"]').forEach(button => button.addEventListener('click', addHint));
   root.querySelectorAll('[data-admin-action="remove-hint"]').forEach(button => button.addEventListener('click', removeHint));
@@ -140,7 +148,41 @@ function isContentItemChanged(item, kind) {
 function contentTabHtml(item, level) {
   if (!item) return `<section class="admin-panel"><p>${t('adminSelectLesson')}</p></section>`;
   const fields = level ? [['title', 'adminTitleField'], ['description', 'adminDescriptionField'], ['instructions', 'adminInstructionsField'], ['objectives', 'adminObjectivesField']] : [['title', 'adminTitleField'], ['description', 'adminDescriptionField']];
-  return `<section class="admin-panel"><div class="admin-content-fields">${languagePickerHtml(state.editingLanguage)}${fields.map(([field, key]) => localizedInputsHtml(item, field, t(key), state.editingLanguage, field !== 'title')).join('')}${level ? `<div class="admin-section-title"><h3>${t('adminProgressiveHints')}</h3><button type="button" data-admin-action="add-hint">＋ ${t('adminAddHint')}</button></div><div class="admin-hints">${level.hints.map((hint, index) => `<label class="admin-field ${!hint[state.editingLanguage]?.trim() ? 'has-error' : ''}"><span>${t('adminHintField', {n: index + 1})} <small>${state.editingLanguage.toUpperCase()}</small></span><textarea rows="2" data-admin-hint="${index}">${e(hint[state.editingLanguage] || '')}</textarea>${!hint[state.editingLanguage]?.trim() ? `<small class="field-error">${t('adminRequired')}</small>` : ''}<button type="button" class="quiet danger-quiet" data-admin-action="remove-hint" data-hint-index="${index}">${t('adminRemoveHint')}</button></label>`).join('')}</div>` : ''}</div></section>`;
+  return `<section class="admin-panel"><div class="admin-content-fields">${languagePickerHtml(state.editingLanguage)}${fields.map(([field, key]) => localizedInputsHtml(item, field, t(key), state.editingLanguage, field !== 'title')).join('')}${level ? `<div class="admin-section-title"><h3>${t('adminProgressiveHints')}</h3><button type="button" data-admin-action="add-hint">＋ ${t('adminAddHint')}</button></div><div class="admin-hints">${level.hints.map((hint, index) => `<label class="admin-field ${!hint[state.editingLanguage]?.trim() ? 'has-error' : ''}"><span>${t('adminHintField', {n: index + 1})} <small>${state.editingLanguage.toUpperCase()}</small></span><textarea rows="2" data-admin-hint="${index}">${e(hint[state.editingLanguage] || '')}</textarea>${!hint[state.editingLanguage]?.trim() ? `<small class="field-error">${t('adminRequired')}</small>` : ''}<button type="button" class="quiet danger-quiet" data-admin-action="remove-hint" data-hint-index="${index}">${t('adminRemoveHint')}</button></label>`).join('')}</div>${missionActivitiesEditorHtml(level, state.editingLanguage)}` : ''}</div></section>`;
+}
+
+function updateMissionActivityField(event) {
+  const level = selectedLevel();
+  if (!level) return;
+  const {activityType, activityField, language} = event.currentTarget.dataset;
+  const activity = level.activities?.[activityType];
+  if (!activity) return;
+  if (['formula', 'unit', 'answer', 'tolerance'].includes(activityField)) {
+    activity[activityField] = ['answer', 'tolerance'].includes(activityField)
+      ? event.currentTarget.value.trim() ? Number(event.currentTarget.value) : null : event.currentTarget.value;
+  } else {
+    activity[activityField] ||= {de: '', en: '', ru: ''};
+    activity[activityField][language] = event.currentTarget.value;
+  }
+  state.fieldErrors = validateAdminCampaign(state.content);
+  state.preview = null;
+  state.draftVersion++;
+  persistDraft();
+  updateDraftStatus();
+}
+
+function updateMissionActivityHint(event) {
+  const level = selectedLevel();
+  if (!level) return;
+  const {activityHint, hintIndex, language} = event.currentTarget.dataset;
+  const hint = level.activities?.[activityHint]?.hints?.[Number(hintIndex)];
+  if (!hint) return;
+  hint[language] = event.currentTarget.value;
+  state.fieldErrors = validateAdminCampaign(state.content);
+  state.preview = null;
+  state.draftVersion++;
+  persistDraft();
+  updateDraftStatus();
 }
 
 function circuitTabHtml(level) {
@@ -166,7 +208,7 @@ function previewTabHtml(level) {
   const previewState = state.preview?.levelId === level.id ? state.preview : null;
   const preview = previewState?.result;
   const result = preview ? `<div class="admin-preview-result ${preview.complete ? 'success' : 'failure'}" role="status"><strong>${t(preview.complete ? 'adminPreviewComplete' : 'adminPreviewNeedsWork')}</strong>${preview.failures?.length ? `<ul>${preview.failures.map(failure => `<li>${e(previewFailureLabel(failure.code))}</li>`).join('')}</ul>` : ''}</div>` : previewState?.error ? `<div class="admin-validation-summary" role="alert">${t(previewState.error)}</div>` : '';
-  return `<section class="admin-panel"><div class="admin-student-preview">${studentPreviewHtml(level)}${level.kind === 'home' ? `<div class="admin-preview-home">${homeHtml(state.workspace.history.value.home)}</div>` : `<div class="admin-preview-circuit">${workspaceHtml(state.workspace)}</div>`}<div class="admin-preview-actions"><button type="button" class="primary" data-admin="preview-run" ${state.busyPreview ? 'disabled' : ''}>${state.busyPreview ? t('loading') : t('adminCheckDraft')}</button><span class="admin-subnav">${t('adminPreviewSafe')}</span></div>${result}</div></section>`;
+  return `<section class="admin-panel"><div class="admin-student-preview">${studentPreviewHtml(level)}${level.kind === 'home' ? `<div class="admin-preview-home">${homeHtml(state.workspace.history.value.home)}</div>` : `<div class="admin-preview-circuit">${workspaceHtml(state.workspace)}</div>`}<div class="admin-preview-actions"><label class="admin-field"><span>${t('adminPreviewActivity')}</span><select data-preview-activity>${['connect', 'repair', 'calculate'].map(type => `<option value="${type}" ${state.previewActivityType === type ? 'selected' : ''}>${t(`activity_${type}`)}</option>`).join('')}</select></label>${state.previewActivityType === 'calculate' ? `<label class="admin-field"><span>${t('adminPreviewAnswer')}</span><input id="admin-preview-answer" inputmode="decimal" value="${e(state.previewAnswer)}"></label>` : ''}<button type="button" class="primary" data-admin="preview-run" ${state.busyPreview ? 'disabled' : ''}>${state.busyPreview ? t('loading') : t('adminCheckDraft')}</button><span class="admin-subnav">${t('adminPreviewSafe')}</span></div>${result}</div></section>`;
 }
 
 function publishDialogHtml() {
@@ -391,7 +433,10 @@ async function runPreview() {
   state.busyPreview = true; state.preview = null; render();
   try {
     const circuit = cloneCampaign(state.workspace.history.value);
-    const result = await request('/api/admin/campaign/preview', {method: 'POST', body: JSON.stringify({content: state.content, levelId: level.id, circuit, home: circuit.home || null, hintsUsed: 0, calculationAnswer: level.calculation?.answer ?? null})});
+    const activityType = state.previewActivityType;
+    const challenge = activityType === 'repair' ? createRepairChallenge(level, circuit).circuit : null;
+    const answer = activityType === 'calculate' ? parseLocalizedNumber(state.previewAnswer) : null;
+    const result = await request('/api/admin/campaign/preview', {method: 'POST', body: JSON.stringify({content: state.content, levelId: level.id, circuit, home: circuit.home || null, activityType, activityAnswer: answer, challenge, baseline: activityType === 'repair' ? circuit : null})});
     if (version === state.draftVersion && selectedLevel()?.id === level.id) state.preview = {levelId: level.id, result};
   } catch (error) {
     if (version === state.draftVersion && selectedLevel()?.id === level.id) state.preview = {levelId: level.id, error: error.status === 403 ? 'adminDenied' : 'adminPreviewUnavailable'};

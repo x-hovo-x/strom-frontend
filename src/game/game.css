@@ -471,6 +471,30 @@ h1, h2, h3, h4, button, .field, .automation-rule { overflow-wrap: anywhere; }
   .automation-rule-form .inline-form .field { min-width: 100%; }
   .automation-rule-form .rule-form-options { align-items: stretch; }
 }
+.mission-activity-panel { display: grid; gap: 14px; min-width: 0; padding: 18px; border: 1px solid #dfe7ed; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px #26405a0a; }
+.mission-activity-panel .activity-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; }
+.mission-activity-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mission-activity-tab { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; min-height: 44px; padding: 8px 10px; text-align: left; font-size: 11px; }
+.mission-activity-tab > span { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border-radius: 50%; background: #edf1f5; color: #607387; }
+.mission-activity-tab.active { border-color: #5272ce; color: #395cba; background: #eef2ff; }
+.mission-activity-tab.active > span { color: #fff; background: #526bc8; }
+.mission-activity-tab.complete > span { color: #fff; background: #308c78; }
+.activity-instructions { display: grid; gap: 6px; }
+.activity-instructions h2 { margin: 0; font-size: 18px; }
+.activity-instructions p { margin: 0; color: #4e6579; line-height: 1.65; white-space: pre-line; }
+.activity-fault-intro { padding: 9px 11px; border: 1px solid #edc58e; border-radius: 8px; background: #fff8e9; color: #795a2d !important; }
+.activity-notice { margin: 0; padding: 10px 12px; border-radius: 9px; font-size: 12px; line-height: 1.5; }
+.activity-notice.success { color: #2e6e5d; background: #edf8f3; }
+.activity-notice.error { color: #904942; background: #fff1ef; }
+.activity-formula { min-height: 1.2em; margin: 4px 0 0; color: #435c78; font: 600 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.mission-activity-panel .mission-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.mission-activity-panel .mission-actions button { min-height: 42px; }
+.mission-activity-panel .mission-actions small { margin-left: 5px; }
+.mission-activity-panel .hint-message { margin: 0; padding: 10px 12px 10px 32px; border-radius: 9px; background: #f5f8fc; color: #52677b; font-size: 11px; line-height: 1.55; }
+.mission-activity-panel .hint-message li + li { margin-top: 5px; }
+.mission-activity-panel .calculation-field { margin: 0; }
+.mission-activity-panel input { min-height: 44px; }
+@media (max-width: 700px) { .mission-activity-tabs { grid-template-columns: minmax(0, 1fr); } .mission-activity-tab { min-height: 40px; } .mission-activity-panel { padding: 14px; } }
 .progress-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 30px; }
 .progress-section { margin: 32px 0; }
 .progress-chapter-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }

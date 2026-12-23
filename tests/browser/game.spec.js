@@ -76,6 +76,12 @@ test('every mission requires a checked build, repair, and correct calculation be
   await expect(page.locator('.mission-activity-panel').getByText(calculation.prompt.en, {exact: true})).toHaveCount(1);
   await expect(page.locator('label[for="activity-answer"]')).toHaveText('Your answer (V)');
   await expect(page.locator('#activity-answer')).toHaveAttribute('aria-describedby', 'activity-calculation-question activity-calculation-help');
+  await expect(page.locator('.activity-formula-help')).toHaveCount(0);
+  await page.locator('[data-action="activity-hint"]').click();
+  const formulaHelp = page.locator('.activity-formula-help');
+  await expect(formulaHelp).toBeVisible();
+  await expect(formulaHelp.locator('.activity-formula-equation')).toHaveText(calculation.formula);
+  await expect(formulaHelp.locator('.activity-formula-clue')).toContainText('Ohm’s law');
 
   const desktopLayout = await page.locator('.mission-panel-activities').evaluate(panel => {
     const bounds = panel.getBoundingClientRect();
@@ -97,8 +103,17 @@ test('every mission requires a checked build, repair, and correct calculation be
     await page.locator('#language').selectOption(language);
     await expect(page.locator('label[for="activity-answer"]')).toHaveText(`${answerLabel} (V)`);
     await expect(page.locator('.mission-activity-panel').getByText(prompt, {exact: true})).toHaveCount(1);
+    await expect(formulaHelp).toBeVisible();
+    await expect(formulaHelp.locator('.activity-formula-clue')).toContainText(language === 'de' ? 'Ohmsche Gesetz' : 'Закон Ома');
   }
   await page.locator('#language').selectOption('en');
+  await page.locator('#activity-answer').fill('4.4');
+  await page.reload();
+  await expect(page.locator('.hero')).toBeVisible();
+  await page.locator('.level-card[data-level="1"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Calculate');
+  await expect(page.locator('#activity-answer')).toHaveValue('4.4');
+  await expect(page.locator('.activity-formula-help')).toBeVisible();
   await page.setViewportSize({width: 390, height: 844});
   const mobileLayout = await page.locator('.mission-panel-activities').evaluate(panel => {
     const bounds = panel.getBoundingClientRect();

@@ -496,6 +496,18 @@ h1, h2, h3, h4, button, .field, .automation-rule { overflow-wrap: anywhere; }
 .mission-activity-panel .hint-message li + li { margin-top: 5px; }
 .mission-activity-panel .calculation-field { margin: 0; }
 .mission-activity-panel input { min-height: 44px; }
+.activity-formula-help { display: grid; gap: 8px; min-width: 0; padding: 14px; border: 1px solid #d5e0ed; border-left: 4px solid #5571cc; border-radius: 10px; background: #f7f9ff; color: #43566f; }
+.activity-formula-help h3, .activity-formula-help h4, .activity-formula-help p { margin: 0; }
+.activity-formula-help h3 { color: #2e405b; font-size: 14px; }
+.activity-formula-help h4 { margin-top: 4px; color: #3d536e; font-size: 11px; }
+.activity-formula-equation { display: block; width: fit-content; max-width: 100%; padding: 7px 10px; border-radius: 7px; background: #edf1ff; color: #304994; font: 700 15px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; white-space: normal; }
+.activity-formula-clue, .activity-formula-relation, .activity-formula-help ol { font-size: 11px; line-height: 1.55; }
+.activity-formula-symbols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 6px 12px; margin: 0; }
+.activity-formula-symbols > div { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr); gap: 8px; padding: 6px 8px; border-radius: 7px; background: #fff; }
+.activity-formula-symbols dt { font-weight: 700; }
+.activity-formula-symbols dd { margin: 0; overflow-wrap: anywhere; font-size: 10px; }
+.activity-formula-help ol { margin: 0; padding-left: 20px; }
+.activity-formula-help li + li { margin-top: 3px; }
 @media (max-width: 700px) { .mission-activity-tabs { grid-template-columns: minmax(0, 1fr); } .mission-activity-tab { min-height: 40px; } .mission-activity-panel { padding: 14px; } }
 .progress-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 30px; }
 .progress-section { margin: 32px 0; }

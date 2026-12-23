@@ -153,12 +153,15 @@ function openWorkspace(level = null, home = false) {
   state.activityEvidence = level?.activities && draft?.activityEvidence && typeof draft.activityEvidence === 'object' ? clone(draft.activityEvidence) : {};
   state.activityWorks = level?.activities && draft?.activityWorks && typeof draft.activityWorks === 'object' ? clone(draft.activityWorks) : {};
   state.activityStage = MISSION_ACTIVITY_TYPES.includes(draft?.activityStage) ? draft.activityStage : 'connect';
-  if (state.activityStage === 'repair' && state.activityEvidence.connect?.solution && !state.activityEvidence.repair?.challenge) {
+  let recoveredRepairChallenge = false;
+  if (level?.activities && state.activityEvidence.connect?.solution && !state.activityEvidence.repair?.challenge) {
     try {
       const challenge = createRepairChallenge(level, state.activityEvidence.connect.solution);
-      state.activityEvidence.repair = {challenge: challenge.circuit, faultKey: challenge.key};
+      state.activityEvidence.repair = {...state.activityEvidence.repair, type: 'repair', challenge: challenge.circuit,
+        faultKey: state.activityEvidence.repair?.faultKey || challenge.key};
+      recoveredRepairChallenge = true;
     }
-    catch { state.activityStage = 'connect'; }
+    catch { if (state.activityStage === 'repair') state.activityStage = 'connect'; }
   }
   if (state.activityStage === 'repair' && !state.activityWorks.repair && state.activityEvidence.repair?.challenge) {
     state.activityWorks.repair = clone(state.activityEvidence.repair.challenge);
@@ -168,6 +171,10 @@ function openWorkspace(level = null, home = false) {
   const restored = state.activityWorks[state.activityStage] || draft?.circuit;
   const restoredHome = restored?.home && validHome(restored.home) ? upgradeHome(restored.home) : null;
   state.history.replace(validCircuit(restored, COMPONENTS) && restoredHome ? {...restored, home: restoredHome} : initial);
+  if (recoveredRepairChallenge) {
+    progress.drafts[draftId()] = {...draft, activityEvidence: clone(state.activityEvidence)};
+    persist();
+  }
   state.savedId = progress.circuits.some(item => item.id === draft?.savedId) ? draft.savedId : null;
   state.hintsUsed = Math.min(level?.hints.length || 0, Math.max(0, Number(draft?.hintsUsed) || 0));
   state.answer = String(draft?.answer ?? '');
@@ -749,7 +756,9 @@ async function checkMissionActivity() {
   state.activityWorks[stage] = circuit;
   state.activityEvidence[stage] = stage === 'calculate'
     ? {type: stage, answer, validated: true}
-    : {type: stage, solution: circuit, validated: true};
+    : stage === 'repair'
+      ? {...repairEvidence, type: stage, solution: circuit, validated: true}
+      : {type: stage, solution: circuit, validated: true};
   state.activityNotice = 'activityComplete';
   state.simulation = 'stopped';
   if (stage === 'connect') {

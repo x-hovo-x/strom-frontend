@@ -6,11 +6,16 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/game/validate', route => {
     const request = route.request().postDataJSON();
     const level = campaignFixture.levels.find(item => item.id === request.levelId);
+    const activities = request.activities || [];
+    const connect = activities.find(item => item.type === 'connect');
+    const repair = activities.find(item => item.type === 'repair');
     const complete = request.levelId === 1 && (request.activityType === 'connect' && request.circuit.wires.length === 2
       || request.activityType === 'repair' && request.circuit.wires.length === 2 && request.challenge?.wires.length === 1
       || request.activityType === 'calculate' && request.activityAnswer === level.activities.calculate.answer
-      || request.activityType === 'complete' && request.activities?.length === 3
-        && request.activities.find(item => item.type === 'calculate')?.answer === level.activities.calculate.answer);
+      || request.activityType === 'complete' && activities.length === 3
+        && connect?.solution?.wires.length === 2
+        && repair?.challenge?.wires.length === 1 && repair?.solution?.wires.length === 2
+        && activities.find(item => item.type === 'calculate')?.answer === level.activities.calculate.answer);
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({
       invalid: false,
       complete,
@@ -121,6 +126,71 @@ test('every mission requires a checked build, repair, and correct calculation be
   await expect(page.locator('.activity-notice')).toContainText('Activity complete');
   await page.locator('.topbar button[data-nav="campaign"]').click();
   await expect(page.locator('.level-card[data-level="2"]')).toBeEnabled();
+});
+
+test('restores missing repair challenge evidence from the checked build without replacing repaired work', async ({page}) => {
+  let builtCircuit;
+  let originalChallenge;
+  let calculateCircuit;
+  let submittedActivities;
+  const repairRequests = [];
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/game/validate')) return;
+    const payload = request.postDataJSON();
+    if (payload?.activityType === 'connect') builtCircuit = payload.circuit;
+    if (payload?.activityType === 'repair') {
+      repairRequests.push(payload);
+      originalChallenge = payload.challenge;
+    }
+    if (payload?.activityType === 'calculate') calculateCircuit = payload.circuit;
+    if (payload?.activityType === 'complete') submittedActivities = payload.activities;
+  });
+
+  await page.locator('.level-card[data-level="1"]').click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Find the mistake');
+  const challengeWires = await page.locator('[data-wire]').evaluateAll(nodes => nodes.map(node => node.dataset.wire));
+  const missingWire = builtCircuit.wires.find(wire => !challengeWires.includes(wire.id));
+  expect(missingWire).toBeTruthy();
+  await connect(page, missingWire.from, missingWire.to);
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Calculate');
+
+  await page.locator('[data-activity-stage="repair"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Find the mistake');
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.activity-notice')).toContainText('Activity complete');
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Calculate');
+  expect(repairRequests).toHaveLength(2);
+  expect(repairRequests[1].challenge).toEqual(repairRequests[0].challenge);
+
+  const repairedDraft = await page.evaluate(() => {
+    const value = JSON.parse(localStorage.getItem('electrician_v1_guest'));
+    const draft = value.drafts.level_1;
+    const repaired = structuredClone(draft.activityEvidence.repair.solution);
+    delete draft.activityEvidence.repair.challenge;
+    delete draft.activityEvidence.repair.faultKey;
+    localStorage.setItem('electrician_v1_guest', JSON.stringify(value));
+    return repaired;
+  });
+  expect(originalChallenge).toBeTruthy();
+
+  await page.reload();
+  await page.locator('.level-card[data-level="1"]').click();
+  await expect(page.locator('.mission-activity-tab.active')).toContainText('Calculate');
+  const recoveredChallenge = await page.evaluate(() => JSON.parse(localStorage.getItem('electrician_v1_guest')).drafts.level_1.activityEvidence.repair.challenge);
+  expect(recoveredChallenge).toEqual(originalChallenge);
+  await page.locator('#activity-answer').fill(String(campaignFixture.levels[0].activities.calculate.answer));
+  await page.locator('[data-action="check"]').click();
+  await expect(page.locator('.activity-notice')).toContainText('Activity complete');
+
+  expect(calculateCircuit).toEqual(repairedDraft);
+  const repairSubmission = submittedActivities.find(item => item.type === 'repair');
+  expect(repairSubmission.challenge).toEqual(originalChallenge);
+  expect(repairSubmission.solution).toEqual(repairedDraft);
 });
 
 test('guest free play requires a verified account and sign-in migrates the saved guest design', async ({page}) => {

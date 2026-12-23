@@ -865,3 +865,56 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
     }
   });
 }
+
+test('resizing an active wired mission keeps the workspace, controls, and circuit in view', async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.locator('.level-card[data-level="1"]').click();
+  const terminals = await page.locator('[data-terminal]').evaluateAll(nodes => nodes.map(node => node.dataset.terminal));
+  await connect(page, terminals[0], terminals[2]);
+  await connect(page, terminals[1], terminals[3]);
+  const wireIds = await page.locator('[data-wire]').evaluateAll(nodes => nodes.map(node => node.dataset.wire));
+  const selectedComponent = page.locator('[data-component]').first();
+  const selectedComponentId = await selectedComponent.getAttribute('data-component');
+  await selectedComponent.click();
+
+  for (const width of [1440, 1024, 768, 560, 390, 320]) {
+    await page.setViewportSize({width, height: 900});
+    for (const language of ['de', 'en', 'ru']) {
+      await page.selectOption('#language', language);
+      await expect(page.locator('.mission-activity-panel')).toBeVisible();
+      const layout = await page.evaluate(() => {
+        const selectors = ['.mission-panel', '.editor-layout', '.editor-toolbar', '.workspace-shell', '.component-library', '.editor-sidebar'];
+        const boxes = Object.fromEntries(selectors.map(selector => {
+          const element = document.querySelector(selector);
+          if (!element) return [selector, null];
+          const rect = element.getBoundingClientRect();
+          return [selector, {left: rect.left, right: rect.right, width: rect.width, clientWidth: element.clientWidth, scrollWidth: element.scrollWidth}];
+        }));
+        const toolbarButtons = [...document.querySelectorAll('.editor-toolbar button, .editor-toolbar .file-button')].map(button => {
+          const rect = button.getBoundingClientRect();
+          const toolbar = button.closest('.editor-toolbar').getBoundingClientRect();
+          return {left: rect.left, right: rect.right, toolbarLeft: toolbar.left, toolbarRight: toolbar.right};
+        });
+        const workspace = document.querySelector('#circuit-workspace');
+        return {viewportWidth: innerWidth, documentWidth: document.documentElement.scrollWidth, boxes, toolbarButtons, workspaceWidth: workspace.getBoundingClientRect().width, workspaceShellWidth: document.querySelector('.workspace-shell').clientWidth};
+      });
+      expect(layout.documentWidth, `${language} at ${width}px: ${JSON.stringify(layout)}`).toBeLessThanOrEqual(width);
+      for (const [selector, box] of Object.entries(layout.boxes)) {
+        if (!box) continue;
+        expect(box.left, `${selector} left edge at ${language}/${width}px`).toBeGreaterThanOrEqual(-1);
+        expect(box.right, `${selector} right edge at ${language}/${width}px`).toBeLessThanOrEqual(width + 1);
+        if (['.editor-layout', '.editor-toolbar', '.workspace-shell', '.component-library', '.editor-sidebar'].includes(selector)) {
+          expect(box.scrollWidth, `horizontal content in ${selector} at ${language}/${width}px`).toBeLessThanOrEqual(box.clientWidth + 1);
+        }
+      }
+      expect(layout.workspaceWidth, `workspace SVG width at ${language}/${width}px`).toBeGreaterThan(0);
+      expect(layout.workspaceWidth, `workspace SVG should fit its shell at ${language}/${width}px`).toBeLessThanOrEqual(layout.workspaceShellWidth + 1);
+      for (const button of layout.toolbarButtons) {
+        expect(button.left, `toolbar action left edge at ${language}/${width}px`).toBeGreaterThanOrEqual(button.toolbarLeft - 1);
+        expect(button.right, `toolbar action right edge at ${language}/${width}px`).toBeLessThanOrEqual(button.toolbarRight + 1);
+      }
+      expect(await page.locator('[data-wire]').evaluateAll(nodes => nodes.map(node => node.dataset.wire))).toEqual(wireIds);
+      await expect(page.locator(`[data-component="${selectedComponentId}"]`)).toHaveClass(/selected/);
+    }
+  }
+});

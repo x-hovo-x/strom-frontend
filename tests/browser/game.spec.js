@@ -66,7 +66,50 @@ test('every mission requires a checked build, repair, and correct calculation be
   expect(missingWire).toBeTruthy();
   await connect(page, missingWire.from, missingWire.to);
   await page.locator('[data-action="check"]').click();
-  await expect(page.locator('.mission-activity-panel')).toContainText(campaignFixture.levels[0].activities.calculate.title.en);
+  const calculation = campaignFixture.levels[0].activities.calculate;
+  await expect(page.locator('.mission-activity-panel')).toContainText(calculation.title.en);
+  await expect(page.locator('.mission-activity-panel').getByText(calculation.prompt.en, {exact: true})).toHaveCount(1);
+  await expect(page.locator('label[for="activity-answer"]')).toHaveText('Your answer (V)');
+  await expect(page.locator('#activity-answer')).toHaveAttribute('aria-describedby', 'activity-calculation-question activity-calculation-help');
+
+  const desktopLayout = await page.locator('.mission-panel-activities').evaluate(panel => {
+    const bounds = panel.getBoundingClientRect();
+    return {
+      panelWidth: bounds.width,
+      infoWidth: panel.querySelector('.mission-info').getBoundingClientRect().width,
+      activityWidth: panel.querySelector('.mission-activity-panel').getBoundingClientRect().width,
+      tabColumns: getComputedStyle(panel.querySelector('.mission-activity-tabs')).gridTemplateColumns.split(' ').length,
+    };
+  });
+  expect(desktopLayout.infoWidth).toBeGreaterThan(desktopLayout.panelWidth * 0.8);
+  expect(desktopLayout.activityWidth).toBeGreaterThan(desktopLayout.panelWidth * 0.8);
+  expect(desktopLayout.tabColumns).toBe(3);
+
+  for (const [language, answerLabel, prompt] of [
+    ['de', 'Deine Antwort', calculation.prompt.de],
+    ['ru', 'Твой ответ', calculation.prompt.ru],
+  ]) {
+    await page.locator('#language').selectOption(language);
+    await expect(page.locator('label[for="activity-answer"]')).toHaveText(`${answerLabel} (V)`);
+    await expect(page.locator('.mission-activity-panel').getByText(prompt, {exact: true})).toHaveCount(1);
+  }
+  await page.locator('#language').selectOption('en');
+  await page.setViewportSize({width: 390, height: 844});
+  const mobileLayout = await page.locator('.mission-panel-activities').evaluate(panel => {
+    const bounds = panel.getBoundingClientRect();
+    return {
+      panelWidth: bounds.width,
+      infoWidth: panel.querySelector('.mission-info').getBoundingClientRect().width,
+      activityWidth: panel.querySelector('.mission-activity-panel').getBoundingClientRect().width,
+      tabColumns: getComputedStyle(panel.querySelector('.mission-activity-tabs')).gridTemplateColumns.split(' ').length,
+      documentWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+    };
+  });
+  expect(mobileLayout.infoWidth).toBeGreaterThan(mobileLayout.panelWidth * 0.8);
+  expect(mobileLayout.activityWidth).toBeGreaterThan(mobileLayout.panelWidth * 0.8);
+  expect(mobileLayout.tabColumns).toBe(1);
+  expect(mobileLayout.documentWidth).toBeLessThanOrEqual(mobileLayout.viewportWidth);
 
   await page.locator('#activity-answer').fill('4.4');
   await page.locator('[data-action="check"]').click();

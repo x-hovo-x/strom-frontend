@@ -472,9 +472,11 @@ h1, h2, h3, h4, button, .field, .automation-rule { overflow-wrap: anywhere; }
   .automation-rule-form .rule-form-options { align-items: stretch; }
 }
 .mission-activity-panel { display: grid; gap: 14px; min-width: 0; padding: 18px; border: 1px solid #dfe7ed; border-radius: 14px; background: #fff; box-shadow: 0 8px 24px #26405a0a; }
+.mission-panel-activities { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.mission-panel-activities > .mission-info, .mission-panel-activities > .mission-activity-panel { grid-column: 1 / -1; min-width: 0; }
 .mission-activity-panel .activity-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; }
 .mission-activity-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.mission-activity-tab { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; min-height: 44px; padding: 8px 10px; text-align: left; font-size: 11px; }
+.mission-activity-tab { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; min-height: 44px; padding: 8px 10px; text-align: left; font-size: 11px; white-space: normal; word-break: normal; }
 .mission-activity-tab > span { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border-radius: 50%; background: #edf1f5; color: #607387; }
 .mission-activity-tab.active { border-color: #5272ce; color: #395cba; background: #eef2ff; }
 .mission-activity-tab.active > span { color: #fff; background: #526bc8; }

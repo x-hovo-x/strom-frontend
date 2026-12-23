@@ -71,6 +71,7 @@ const text = {
   activity_connect: ['Verbinden', 'Connect', 'Соедини'],
   activity_repair: ['Fehler finden', 'Find the mistake', 'Найди ошибку'],
   activity_calculate: ['Berechnen', 'Calculate', 'Рассчитай'],
+  activityAnswerLabel: ['Deine Antwort', 'Your answer', 'Твой ответ'],
   activityProgress: ['Aufgabe {current} von 3', 'Activity {current} of 3', 'Задание {current} из 3'],
   activityComplete: ['Aufgabe geschafft', 'Activity complete', 'Задание выполнено'],
   activityTryAgain: ['Noch nicht richtig. Prüfe deinen Entwurf und versuche es erneut.', 'Not correct yet. Check your design and try again.', 'Пока неверно. Проверь проект и попробуй снова.'],

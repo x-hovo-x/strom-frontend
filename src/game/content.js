@@ -60,7 +60,7 @@ function writeCache(value) {
 
 export async function loadCampaignContent() {
   try {
-    const response = await request('/api/game/content', {signal: AbortSignal.timeout(8000)});
+    const response = await request('/api/game/content', {signal: AbortSignal.timeout(12000)});
     if (!validContent(response?.content)) throw new Error('Invalid campaign content returned by the server');
     const snapshot = {revision: response.revision, content: response.content};
     writeCache(snapshot);
